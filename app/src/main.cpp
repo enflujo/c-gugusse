@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QMessageBox>
+#include <QScreen>
 #include <QString>
 
 #include "../core/AppPaths.h"
@@ -18,9 +19,8 @@ int main(int argc, char *argv[]) {
 	}
 
 	CaptureWindow window;
-	// Fallback geometry if the window is ever taken out of fullscreen.
-	window.resize(1200, 950);
-	window.showFullScreen();
+	window.resize(QSize(1200, 950).boundedTo(window.screen()->availableGeometry().size()));
+	window.show();
 
 	return app.exec();
 }
