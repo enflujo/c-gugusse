@@ -34,6 +34,7 @@ class QTimer;
 class QVBoxLayout;
 class HistogramWidget;
 class ClickableLabel;
+class FocusIndicator;
 
 // Capture window for the Raspberry Pi HQ camera (a colour sensor - always
 // lit with the white LEDs): live preview, a histogram of the
@@ -162,6 +163,8 @@ private:
 
 	QPushButton *captureFrameButton_ = nullptr;
 	QPushButton *histogramToggleButton_ = nullptr;
+	QPushButton *peakingButton_ = nullptr;
+	FocusIndicator *focusIndicator_ = nullptr;
 	HistogramWidget *histogramWidget_ = nullptr;
 	QTimer *histogramAutoOffTimer_ = nullptr;
 
@@ -230,6 +233,8 @@ private:
 
 	void setUpMotors(QWidget *central, QVBoxLayout *layout);
 	bool startManualJog(int motorIndex, hqcore::MotorDirection direction);
+	void stopManualJog(int motorIndex);
+	std::array<bool, 3> manualJogging_{};
 	QTimer *sensorPollTimer_ = nullptr;
 
 	// True while focus is on any of the 9 manual motor buttons (any

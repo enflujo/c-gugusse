@@ -61,6 +61,7 @@ qt_standard_project_setup()
 add_executable(c-gugusse
 	src/main.cpp
 	src/CaptureWindow.cpp
+	src/FocusPeaking.cpp
 	src/HistogramWidget.cpp
 	src/ClickableLabel.cpp
 	src/OtherSettingsDialog.cpp

@@ -78,6 +78,20 @@ Captured frames are written to `/dev/shm/<NNNNN>.dng|jpg`, then moved to
 `<ftp path>/<project>/` or moved to `<localFilePath>/<project>/`, and removed
 from `/dev/shm/complete/` once safely there.
 
+## Focus peaking
+
+Select **Peaking** to highlight sharp edges in green and compare focus inside
+the dashed box. Click fine detail on the film to center the zoom there.
+With the film stopped and the lighting fixed, turn the focus ring slowly
+through the point where the reading peaks and starts falling. Turn it back
+until the live reading is as close as possible to **Best**.
+
+The bar shows the current reading as a percentage of the best seen for the
+same area. It can reach 100% while the reading is still rising. **Reset best**
+starts a new comparison. The reference also resets when the film moves, the
+zoom changes, or camera or lighting controls change. The indicators are only
+shown in the preview.
+
 ## Microstepping check
 
 Open **Other settings** and select **Calibrate** next to the motor. Mark the
