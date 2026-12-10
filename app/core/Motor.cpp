@@ -267,10 +267,23 @@ MotionOutcome Motor::moveTriangleUntilSensor(MotorDirection direction, double sp
 	return {MotionResult::Success, steps, elapsedSeconds};
 }
 
-bool Motor::advanceFixedSteps(MotorDirection direction, long steps, double speed,
-			       double speed2, std::atomic<bool> &abort) {
+void SensorAdvanceTrace::sample(bool active) {
+	if (sampleCount && samples[sampleCount - 1].active == active)
+		return;
+	if (sampleCount == samples.size()) {
+		truncated = true;
+		return;
+	}
+	samples[sampleCount++] = {transitions, active};
+}
+
+bool Motor::advanceFixedSteps(MotorDirection direction, long steps, double startSpeed,
+			       double speed, double endSpeed, std::atomic<bool> &abort,
+			       SensorAdvanceTrace *trace) {
 	setDirection(direction);
 	bool pinState = false;
+	if (trace)
+		trace->sample(sensorTriggered());
 	auto nextTick = Clock::now();
 
 	const long rampSteps = std::max<long>(1, steps / 10);
@@ -281,27 +294,36 @@ bool Motor::advanceFixedSteps(MotorDirection direction, long steps, double speed
 		}
 		double stepSpeed;
 		if (i < rampSteps)
-			stepSpeed = speed2 + (speed - speed2) * (static_cast<double>(i) / rampSteps);
+			stepSpeed = startSpeed + (speed - startSpeed) * (static_cast<double>(i) / rampSteps);
 		else if (i >= steps - rampSteps)
-			stepSpeed = speed - (speed - speed2) *
+			stepSpeed = speed - (speed - endSpeed) *
 					     (static_cast<double>(i - (steps - rampSteps)) / rampSteps);
 		else
 			stepSpeed = speed;
 
 		stepPinAt(stepLine_, stepSpeed, nextTick, pinState);
+		if (trace) {
+			++trace->transitions;
+			trace->sample(sensorTriggered());
+		}
 	}
 	stepLine_.set(0);
 	return true;
 }
 
 MotionOutcome Motor::advanceUntilSensor(MotorDirection direction, double speed2,
-					 long faultThresholdSteps, std::atomic<bool> &abort) {
+					 long faultThresholdSteps, std::atomic<bool> &abort,
+					 long ignoreSensorSteps, SensorAdvanceTrace *trace) {
 	setDirection(direction);
 	bool pinState = false;
 	auto nextTick = Clock::now();
 	long steps = 0;
 
-	while (!sensorTriggered()) {
+	bool wasActive = sensorTriggered();
+	if (trace)
+		trace->sample(wasActive);
+	bool triggered = ignoreSensorSteps == 0 && wasActive;
+	while (!triggered) {
 		if (abort) {
 			stepLine_.set(0);
 			return {MotionResult::Aborted, steps};
@@ -311,6 +333,14 @@ MotionOutcome Motor::advanceUntilSensor(MotorDirection direction, double speed2,
 			return {MotionResult::LongFault, steps}; // sensor never triggered
 		}
 		stepPinAt(stepLine_, speed2, nextTick, pinState);
+		const bool active = sensorTriggered();
+		if (trace) {
+			++trace->transitions;
+			trace->sample(active);
+		}
+		triggered = steps >= ignoreSensorSteps && active &&
+			    (ignoreSensorSteps == 0 || !wasActive);
+		wasActive = active;
 	}
 	// Stop immediately - no decel, matching filmdrive's instant-stop feel.
 	stepLine_.set(0);

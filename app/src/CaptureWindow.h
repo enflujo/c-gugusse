@@ -349,7 +349,7 @@ private:
 	// gentleStopRequested_ (checked only between iterations) or
 	// emergencyStopRequested_ (checked throughout) fires, or a step
 	// faults (sensor never triggered / capture failed).
-	void runSequenceLoop();
+	void runSequenceLoop(std::optional<hqcore::GpioLine> sensorLearnLine);
 
 	std::optional<hqcore::FilmFormatConfig> filmFormat_;
 	// On the project row (see the class comment) - lets the film format be changed without editing

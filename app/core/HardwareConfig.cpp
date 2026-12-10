@@ -34,11 +34,14 @@ std::optional<MotorConfig> parseMotor(const nlohmann::json &root,
 		cfg.maxSpeed = j.at("maxSpeed").get<double>();
 		cfg.stopPin = j.at("stopPin").get<int>();
 		cfg.stopState = j.at("stopState").get<int>();
+		if (j.contains("learnPin"))
+			cfg.learnPin = j.at("learnPin").get<int>();
 	} catch (const nlohmann::json::exception &) {
 		return std::nullopt;
 	}
 
-	if (cfg.minSpeed <= 0.0 || cfg.maxSpeed < cfg.minSpeed)
+	if (cfg.minSpeed <= 0.0 || cfg.maxSpeed < cfg.minSpeed ||
+	    (cfg.learnPin && *cfg.learnPin < 0))
 		return std::nullopt;
 
 	if (j.contains("flags") && j["flags"].is_array()) {
@@ -70,13 +73,18 @@ std::optional<FilmFormatMotorConfig> parseFilmFormatMotor(const nlohmann::json &
 		cfg.speed2 = j.at("speed2").get<double>();
 		cfg.targetTime = j.at("targetTime").get<double>();
 		cfg.ignoreInitial = j.at("ignoreInitial").get<long>();
+		cfg.sensorIgnoreInitial = j.value("sensorIgnoreInitial", cfg.ignoreInitial);
 		cfg.faultTreshold = j.at("faultTreshold").get<long>();
+		cfg.calibrateSensor = j.value("calibrateSensor", false);
 	} catch (const nlohmann::json::exception &) {
 		return std::nullopt;
 	}
 
 	if (cfg.speed <= 0.0 || cfg.speed2 <= 0.0 || cfg.targetTime <= 0.0 ||
-	    cfg.ignoreInitial <= 0 || cfg.faultTreshold <= 0) {
+	    cfg.ignoreInitial < 0 || cfg.faultTreshold <= 0 ||
+	    cfg.sensorIgnoreInitial < cfg.ignoreInitial ||
+	    (cfg.calibrateSensor && cfg.ignoreInitial == 0) ||
+	    cfg.sensorIgnoreInitial - cfg.ignoreInitial > cfg.faultTreshold) {
 		return std::nullopt;
 	}
 

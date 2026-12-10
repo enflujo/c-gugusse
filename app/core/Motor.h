@@ -3,6 +3,7 @@
 #include "Gpio.h"
 #include "HardwareConfig.h"
 
+#include <array>
 #include <atomic>
 #include <optional>
 #include <thread>
@@ -29,6 +30,20 @@ struct MotionOutcome {
 	// Feeds SpeedAdapter's targetTime recalibration for
 	// moveTriangleUntilSensor().
 	double elapsedSeconds = 0.0;
+};
+
+struct SensorAdvanceTrace {
+	struct Sample {
+		long transitions;
+		bool active;
+	};
+
+	void sample(bool active);
+
+	std::array<Sample, 128> samples;
+	std::size_t sampleCount = 0;
+	long transitions = 0;
+	bool truncated = false;
 };
 
 // A simple GPIO stepper motor driver for MANUAL JOG controls only:
@@ -121,20 +136,24 @@ public:
 					       long faultThresholdSteps,
 					       std::atomic<bool> &abort);
 
-	// Advances exactly `steps` steps in `direction`: first 10% ramp
-	// speed2->speed, middle 80% hold at speed, last 10% ramp back down
-	// to speed2. The sensor is ignored entirely. Returns false (motor
-	// left stopped where it was) only if `abort` was set.
-	bool advanceFixedSteps(MotorDirection direction, long steps, double speed,
-				double speed2, std::atomic<bool> &abort);
+	// Advances exactly `steps` steps in `direction`, ramping from
+	// startSpeed to speed over the first 10% and from speed to endSpeed
+	// over the last 10%. Sensor readings are only used for the optional
+	// trace. Returns false if `abort` stopped the move early.
+	bool advanceFixedSteps(MotorDirection direction, long steps, double startSpeed,
+					double speed, double endSpeed, std::atomic<bool> &abort,
+				SensorAdvanceTrace *trace = nullptr);
 
 	// Advances in `direction` at constant `speed2` (no ramp) until the
 	// sensor triggers, then stops immediately (no decel - same instant
 	// feel as filmdrive's decelerateOnStop=false). Returns LongFault if
 	// faultThresholdSteps elapse with no trigger, or Aborted if `abort`
-	// fires.
+	// fires. When ignoreSensorSteps is positive, only a new activation
+	// at or after that distance can stop the move.
 	MotionOutcome advanceUntilSensor(MotorDirection direction, double speed2,
-					  long faultThresholdSteps, std::atomic<bool> &abort);
+					  long faultThresholdSteps, std::atomic<bool> &abort,
+					  long ignoreSensorSteps = 0,
+					  SensorAdvanceTrace *trace = nullptr);
 
 	// Sets the direction pin immediately. Safe to call at any time,
 	// including while startContinuous()'s thread is running (a stepper

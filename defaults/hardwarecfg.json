@@ -27,6 +27,7 @@
             "filmdrive": {
                 "faultTreshold": 8000,
                 "ignoreInitial": 1800,
+                "sensorIgnoreInitial": 2400,
                 "speed": 4000.0,
                 "speed2": 1000.0,
                 "targetTime": 0.4
@@ -73,6 +74,7 @@
             "filmdrive": {
                 "faultTreshold": 15000,
                 "ignoreInitial": 4770,
+                "sensorIgnoreInitial": 7000,
                 "speed": 3000.0,
                 "speed2": 1000.0,
                 "targetTime": 0.85

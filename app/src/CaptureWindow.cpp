@@ -5,6 +5,7 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDebug>
 #include <QFont>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -127,12 +128,8 @@ std::optional<MotorKeyMapping> motorKeyMappingFor(int key) {
 }
 
 // filmdrive's D+E split means D always advances exactly ignoreInitial
-// steps by construction, so a "short fault" for filmdrive can't compare
-// E's own step count against the full ignoreInitial (it would never
-// fire) - it compares against this much smaller cutoff instead, matching
-// GugusseRoller's real intent: the hole appearing essentially the
-// instant the blind phase ends (E contributing ~0 extra steps) is what's
-// actually suspicious, not "fewer than ignoreInitial total".
+// steps by construction. A hole detected immediately after the sensor
+// becomes eligible counts as a short advance.
 constexpr long kFilmdriveShortFaultSteps = 2;
 
 constexpr int kMaxPendingUploads = 4;
@@ -1057,7 +1054,7 @@ void CaptureWindow::runMotorTest(int motorIndex, bool invert, std::function<void
 		motor.setInvert(invert);
 		if (!wasEnabled)
 			motor.enable();
-		motor.advanceFixedSteps(hqcore::MotorDirection::Cw, 1000, speed, speed2, noAbort);
+		motor.advanceFixedSteps(hqcore::MotorDirection::Cw, 1000, speed2, speed, speed2, noAbort);
 		if (!wasEnabled)
 			motor.disable();
 		motor.setInvert(oldInvert);
@@ -1404,13 +1401,14 @@ int CaptureWindow::countPendingUploads() {
 	return count;
 }
 
-void CaptureWindow::runSequenceLoop() {
+void CaptureWindow::runSequenceLoop(std::optional<hqcore::GpioLine> sensorLearnLine) {
 	using hqcore::MotionResult;
 
 	hqcore::Motor &feeder = *motorRows_[MotorFeeder].motor;
 	hqcore::Motor &filmdrive = *motorRows_[MotorFilmdrive].motor;
 	hqcore::Motor &pickup = *motorRows_[MotorPickup].motor;
 	const auto &fmt = *filmFormat_;
+	const bool traceFilmdrive = qEnvironmentVariableIntValue("C_GUGUSSE_TRACE_FILMDRIVE") == 1;
 	const hqcore::MotorDirection reelDirection = sequenceReelDirection_;
 	bool problemStop = false; // true for any fault/error break (not gentle, not emergency)
 
@@ -1539,9 +1537,19 @@ void CaptureWindow::runSequenceLoop() {
 		}
 
 		emit sequenceStatusChanged("D: filmdrive advancing fixed steps...");
+		hqcore::SensorAdvanceTrace trace;
+		auto *traceOutput = traceFilmdrive ? &trace : nullptr;
+		// The detector samples film and holes while Learn is high, then
+		// calculates its detection threshold when Learn goes low.
+		if (sensorLearnLine)
+			sensorLearnLine->set(1);
+		const double startSpeed =
+			std::min({filmdrive.config().minSpeed, fmt.filmdrive.speed, fmt.filmdrive.speed2});
 		bool filmdriveOk = filmdrive.advanceFixedSteps(
-			hqcore::MotorDirection::Cw, fmt.filmdrive.ignoreInitial,
-			fmt.filmdrive.speed, fmt.filmdrive.speed2, emergencyStopRequested_);
+			hqcore::MotorDirection::Cw, fmt.filmdrive.ignoreInitial, startSpeed,
+			fmt.filmdrive.speed, fmt.filmdrive.speed2, emergencyStopRequested_, traceOutput);
+		if (sensorLearnLine)
+			sensorLearnLine->set(0);
 		if (emergencyStopRequested_) {
 			emit sequenceStatusChanged("Emergency stop.");
 			break;
@@ -1553,9 +1561,25 @@ void CaptureWindow::runSequenceLoop() {
 		}
 
 		emit sequenceStatusChanged("E: filmdrive advancing to hole...");
+		const long ignoreSensorSteps =
+			fmt.filmdrive.sensorIgnoreInitial - fmt.filmdrive.ignoreInitial;
 		auto holeOutcome = filmdrive.advanceUntilSensor(
 			hqcore::MotorDirection::Cw, fmt.filmdrive.speed2,
-			fmt.filmdrive.faultTreshold, emergencyStopRequested_);
+			fmt.filmdrive.faultTreshold, emergencyStopRequested_, ignoreSensorSteps, traceOutput);
+		if (traceOutput) {
+			QStringList samples;
+			for (std::size_t i = 0; i < trace.sampleCount; ++i) {
+				const auto &sample = trace.samples[i];
+				samples.append(QString("%1=%2").arg(sample.transitions).arg(sample.active ? 1 : 0));
+			}
+			qInfo().noquote() << "FILMDRIVE_TRACE" << capturedName
+				<< "fixed=" << fmt.filmdrive.ignoreInitial
+				<< "eligible=" << fmt.filmdrive.sensorIgnoreInitial
+				<< "calibrated=" << bool(sensorLearnLine)
+				<< "end=" << trace.transitions
+				<< "result=" << static_cast<int>(holeOutcome.result)
+				<< "sensor=" << samples.join(',') << (trace.truncated ? "(truncated)" : "");
+		}
 		if (emergencyStopRequested_) {
 			emit sequenceStatusChanged("Emergency stop.");
 			break;
@@ -1563,11 +1587,8 @@ void CaptureWindow::runSequenceLoop() {
 		if (holeOutcome.result == MotionResult::LongFault) {
 			reportFault(FaultType::MotorLongFault, MotorFilmdrive);
 		} else if (holeOutcome.result == MotionResult::Success) {
-			// See kFilmdriveShortFaultSteps: D already consumes
-			// exactly ignoreInitial steps, so E's own count is
-			// compared against a much smaller cutoff instead.
-			recordSensorTriggerForShortFault(MotorFilmdrive, holeOutcome.steps,
-							  kFilmdriveShortFaultSteps);
+			recordSensorTriggerForShortFault(
+				MotorFilmdrive, holeOutcome.steps - ignoreSensorSteps, kFilmdriveShortFaultSteps);
 		}
 		if (faultClaimed_) {
 			problemStop = true;
@@ -1633,6 +1654,23 @@ void CaptureWindow::startSequence() {
 		return;
 	}
 
+	if (sequenceThread_.joinable())
+		sequenceThread_.join();
+
+	std::optional<hqcore::GpioLine> sensorLearnLine;
+	if (filmFormat_->filmdrive.calibrateSensor) {
+		const auto pin = motorRows_[MotorFilmdrive].motor->config().learnPin;
+		const auto chip = hqcore::GpioLine::findHeaderChipPath();
+		if (pin && chip)
+			sensorLearnLine = hqcore::GpioLine::requestOutput(
+				*chip, *pin, false, "gugusse-sensor-learn");
+		if (!sensorLearnLine) {
+			QMessageBox::critical(this, "Cannot start",
+					      "Could not open the filmdrive sensor calibration pin.");
+			return;
+		}
+	}
+
 	gentleStopRequested_ = false;
 	emergencyStopRequested_ = false;
 	faultClaimed_ = false;
@@ -1673,10 +1711,8 @@ void CaptureWindow::startSequence() {
 	sequenceRunning_ = true;
 	sequenceButton_->setText("Stop After This Frame");
 
-	if (sequenceThread_.joinable())
-		sequenceThread_.join();
 	sequenceReelDirection_ = selectedReelDirection();
-	sequenceThread_ = std::thread(&CaptureWindow::runSequenceLoop, this);
+	sequenceThread_ = std::thread(&CaptureWindow::runSequenceLoop, this, std::move(sensorLearnLine));
 }
 
 void CaptureWindow::cancelStartWhenReady(const QString &why) {

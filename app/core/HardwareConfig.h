@@ -26,6 +26,7 @@ struct MotorConfig {
 	// matching internal bias enabled to read a stable level.
 	int stopPin = -1;
 	int stopState = 1;
+	std::optional<int> learnPin;
 	bool pullUp = false;
 	bool pullDown = false;
 };
@@ -41,7 +42,9 @@ struct FilmFormatMotorConfig {
 	double speed2 = 1.0;
 	double targetTime = 1.0; // seconds - turntable move budget
 	long ignoreInitial = 1;  // filmdrive: fixed advance step count
+	long sensorIgnoreInitial = 0; // filmdrive: minimum total advance before a hole
 	long faultTreshold = 1;  // safety cap: abort if sensor never triggers
+	bool calibrateSensor = false;
 };
 
 struct FilmFormatConfig {
