@@ -5,6 +5,7 @@
 #include <sys/mman.h>
 
 #include <algorithm>
+#include <span>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -211,7 +212,7 @@ struct HqCamera::Impl {
 		list.set(controls::ExposureTime, c.exposureUs);
 		list.set(controls::AnalogueGain, 1.0f);
 		const float gains[2] = {c.redGain, c.blueGain};
-		list.set(controls::ColourGains, Span<const float, 2>(gains));
+		list.set(controls::ColourGains, std::span<const float, 2>(gains));
 		list.set(controls::Brightness, c.brightness);
 		list.set(controls::Contrast, c.contrast);
 		list.set(controls::Saturation, c.saturation);
