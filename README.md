@@ -19,9 +19,13 @@ Capture software for the Gugusse Compact, a film scanner built around a Raspberr
 
 The HQ camera is auto-detected by Raspberry Pi OS (`camera_auto_detect=1`,
 the default in `/boot/firmware/config.txt`) - no extra configuration is
-normally needed. Check with `rpicam-hello --list-cameras`. If the camera is
-not listed, add `dtoverlay=imx477` under `[all]` in `/boot/firmware/config.txt`
-and reboot.
+normally needed. Check with `rpicam-hello --list-cameras` (`libcamera-hello`
+was renamed to `rpicam-hello` on recent Raspberry Pi OS releases). If it says
+`No cameras available!`, check that the camera ribbon cable is fully seated
+and correctly oriented at both ends, with the Pi powered off. If the camera
+still is not detected, set `camera_auto_detect=0` and add `dtoverlay=imx477`
+under `[all]` in `/boot/firmware/config.txt`, then reboot and run the check
+again.
 
 ## Install (Debian package)
 
