@@ -27,6 +27,8 @@ libjpeg-dev
 # --- GUI ---
 qt6-base-dev
 qt6-wayland
+# Required by Qt >= 6.5 to load the xcb (X11) platform plugin
+libxcb-cursor0
 
 # --- GPIO (lights + stepper motors); libgpiod 2.x on trixie ---
 libgpiod-dev
