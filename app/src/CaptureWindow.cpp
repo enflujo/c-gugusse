@@ -17,6 +17,7 @@
 #include <QSlider>
 #include <QStatusBar>
 #include <QStringList>
+#include <QStyle>
 #include <QThreadPool>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -504,7 +505,6 @@ std::optional<QString> CaptureWindow::startCameraStream(CaptureFormat format) {
 		error);
 	if (!ok)
 		return QString("Failed to start the camera: %1").arg(QString::fromStdString(error));
-	previewScale_ = static_cast<double>(camera_->rawWidth()) / HqCamera::kPreviewWidth;
 	return std::nullopt;
 }
 
@@ -609,16 +609,11 @@ void CaptureWindow::onFrameReady(QImage image, bool zoomed, QVector<quint32> his
 	if (invertPreview_)
 		image.invertPixels();
 
-	// The zoom view is one displayed pixel per Bayer quad; show it at 2x so
-	// sensor pixels appear at their true size.
-	if (zoomed) {
-		previewLabel_->setPixmap(QPixmap::fromImage(image).scaled(
-			(image.size() * 2).boundedTo(previewLabel_->size()), Qt::KeepAspectRatio,
-			Qt::FastTransformation));
-	} else {
-		previewLabel_->setPixmap(QPixmap::fromImage(image).scaled(
-			previewLabel_->size(), Qt::KeepAspectRatio, Qt::FastTransformation));
-	}
+	previewLabel_->setPixmap(QPixmap::fromImage(image).scaled(
+		previewLabel_->contentsRect().size(), Qt::KeepAspectRatio, Qt::FastTransformation));
+	displayedZoomed_ = zoomed;
+	displayedHFlip_ = hFlip_;
+	displayedVFlip_ = vFlip_;
 
 	if (!histogram.isEmpty() && histogramToggleButton_->isChecked())
 		histogramWidget_->setData(histogram);
@@ -656,21 +651,21 @@ void CaptureWindow::onPreviewClicked(QPoint pos) {
 	}
 
 	const QPixmap pix = previewLabel_->pixmap();
-	if (pix.isNull())
+	if (pix.isNull() || displayedZoomed_)
 		return;
-	const int offsetX = (previewLabel_->width() - pix.width()) / 2;
-	const int offsetY = (previewLabel_->height() - pix.height()) / 2;
-	const double imgX = pos.x() - offsetX;
-	const double imgY = pos.y() - offsetY;
-	if (imgX < 0 || imgY < 0 || imgX >= pix.width() || imgY >= pix.height())
+	const QRect imageRect = QStyle::alignedRect(previewLabel_->layoutDirection(),
+		previewLabel_->alignment(), pix.size(), previewLabel_->contentsRect());
+	if (!imageRect.contains(pos))
 		return;
 
-	// The pixmap on screen is the preview scaled to fit the label; map back
-	// to preview pixels, then to sensor pixels.
-	const double toPreview = static_cast<double>(HqCamera::kPreviewWidth) / pix.width();
+	// Use the orientation of the frame the operator clicked. A flip toggle
+	// may have changed since that frame arrived.
+	const int x = displayedHFlip_ ? imageRect.right() - pos.x() : pos.x() - imageRect.left();
+	const int y = displayedVFlip_ ? imageRect.bottom() - pos.y() : pos.y() - imageRect.top();
+	const int sensorX = static_cast<int>((x + 0.5) / imageRect.width() * camera_->rawWidth());
+	const int sensorY = static_cast<int>((y + 0.5) / imageRect.height() * camera_->rawHeight());
 	zoomed_ = true;
-	camera_->setZoom(std::make_pair(static_cast<int>(imgX * toPreview * previewScale_),
-					static_cast<int>(imgY * toPreview * previewScale_)));
+	camera_->setZoom(std::make_pair(sensorX, sensorY));
 }
 
 void CaptureWindow::onSaveSettingsClicked() {

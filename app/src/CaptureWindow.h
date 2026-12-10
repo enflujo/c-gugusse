@@ -153,13 +153,12 @@ private:
 	ClickableLabel *previewLabel_ = nullptr;
 	QLabel *statusLabel_ = nullptr;
 
-	// Click-to-zoom-1:1 focus check: clicking inside the preview shows an
-	// unprocessed 1:1 crop of the raw sensor pixels centred there (see
-	// PreviewFrame::zoomed) - the downscaled preview can't show real
-	// sharpness. Clicking again returns to the normal preview. previewScale_
-	// converts a click on the displayed preview to sensor coordinates.
+	// Clicking the preview shows the raw sensor crop around that point.
+	// Clicking again returns to the normal preview.
 	bool zoomed_ = false;
-	double previewScale_ = 4.0;
+	bool displayedZoomed_ = false;
+	bool displayedHFlip_ = false;
+	bool displayedVFlip_ = false;
 
 	QPushButton *captureFrameButton_ = nullptr;
 	QPushButton *histogramToggleButton_ = nullptr;
