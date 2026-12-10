@@ -9,6 +9,7 @@
 
 #include "../core/ExportSettings.h"
 #include "../core/FtpConfig.h"
+#include "../core/HardwareConfig.h"
 
 class QCheckBox;
 class QComboBox;
@@ -33,14 +34,15 @@ public:
 		hqcore::FtpConfig ftp;
 		// Indexed feeder, filmdrive, pickup.
 		std::array<bool, 3> invert{};
+		std::array<hqcore::Microstepping, 3> microstepping{};
 	};
 
 	// Runs a short test move of motor `motor` (0..2) with direction
 	// inversion `invert` - must return promptly (do the move on another
 	// thread) and later call `done` from the GUI thread once the motor
 	// has stopped.
-	using MotorTestFn =
-		std::function<void(int motor, bool invert, std::function<void()> done)>;
+	using MotorTestFn = std::function<void(int motor, bool invert, bool calibrate,
+					       std::function<void(bool)> done)>;
 
 	// `motorAvailable[i]` false disables motor i's controls (motor not
 	// configured / GPIO unavailable).
@@ -60,6 +62,8 @@ private:
 	void onBrowseClicked();
 	void onTestFtpClicked();
 	void onTestMotorClicked(int motor);
+	void onCalibrateMotorClicked(int motor);
+	void updateCalibrationButton(int motor);
 	hqcore::FtpConfig currentFtp() const;
 	// Disables the whole dialog while a (slow) test runs.
 	void setBusy(bool busy);
@@ -74,6 +78,10 @@ private:
 	QLineEdit *localPathEdit_ = nullptr;
 	std::array<QCheckBox *, 3> invertChecks_{};
 	std::array<QPushButton *, 3> motorTestButtons_{};
+	std::array<QPushButton *, 3> calibrationButtons_{};
+	std::array<hqcore::Microstepping, 3> microstepping_{};
+	hqcore::ExportSettings initialExport_;
+	hqcore::FtpConfig initialFtp_;
 
 	MotorTestFn testMotor_;
 	std::thread ftpTestThread_;

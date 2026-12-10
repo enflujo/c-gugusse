@@ -15,6 +15,7 @@ struct ExportSettings {
 
 	Mode mode = Mode::Ftp;
 	std::string localPath = "/media";
+	bool operator==(const ExportSettings &) const = default;
 
 	// Missing file/keys, or an unknown saveMode value, give the defaults
 	// above (FTP - what the app did before there was a choice). Never

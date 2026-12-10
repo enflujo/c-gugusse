@@ -323,7 +323,7 @@ private:
 	// Runs OtherSettingsDialog's "Test motor" move off the GUI thread:
 	// with direction-inversion `invert`, turns motor `motorIndex`
 	// clockwise a short way, then queues `done` back onto the GUI thread.
-	void runMotorTest(int motorIndex, bool invert, std::function<void()> done);
+	void runMotorTest(int motorIndex, bool invert, bool calibrate, std::function<void(bool)> done);
 	std::thread motorTestThread_;
 	QPushButton *otherSettingsButton_ = nullptr;
 

@@ -1029,16 +1029,17 @@ void CaptureWindow::applyExportSettings() {
 	refreshStartIndex();
 }
 
-void CaptureWindow::runMotorTest(int motorIndex, bool invert, std::function<void()> done) {
+void CaptureWindow::runMotorTest(int motorIndex, bool invert, bool calibrate,
+				 std::function<void(bool)> done) {
 	if (motorIndex < 0 || motorIndex >= static_cast<int>(motorRows_.size()) ||
 	    !motorRows_[motorIndex].motor) {
-		QMetaObject::invokeMethod(this, std::move(done), Qt::QueuedConnection);
+		done(false);
 		return;
 	}
 	if (motorTestThread_.joinable())
 		motorTestThread_.join();
 
-	motorTestThread_ = std::thread([this, motorIndex, invert, done = std::move(done)] {
+	motorTestThread_ = std::thread([this, motorIndex, invert, calibrate, done = std::move(done)] {
 		hqcore::Motor &motor = *motorRows_[motorIndex].motor;
 		const bool oldInvert = motor.config().invert;
 		const bool wasEnabled = motor.isEnabled();
@@ -1047,19 +1048,24 @@ void CaptureWindow::runMotorTest(int motorIndex, bool invert, std::function<void
 		// ../GugusseRoller's blind test move), gently ramped by
 		// advanceFixedSteps(). Always "clockwise": the operator judges
 		// the physical direction and ticks "invert" accordingly.
-		const double speed = std::min(motor.config().maxSpeed, 1000.0);
-		const double speed2 = std::min(speed, std::max(motor.config().minSpeed, speed / 5.0));
+		const double speed = calibrate ? hqcore::kCalibrationPulseRate
+						: std::min(motor.config().maxSpeed, 1000.0);
+		const double speed2 = calibrate ? speed
+			: std::min(speed, std::max(motor.config().minSpeed, speed / 5.0));
+		// advanceFixedSteps counts both edges. Each calibration pulse is a full cycle.
+		const long transitions = calibrate ? 2L * hqcore::kCalibrationPulses : 1000L;
 		std::atomic<bool> noAbort{false};
 
 		motor.setInvert(invert);
 		if (!wasEnabled)
 			motor.enable();
-		motor.advanceFixedSteps(hqcore::MotorDirection::Cw, 1000, speed2, speed, speed2, noAbort);
+		const bool ok = motor.advanceFixedSteps(hqcore::MotorDirection::Cw, transitions,
+						       speed2, speed, speed2, noAbort);
 		if (!wasEnabled)
 			motor.disable();
 		motor.setInvert(oldInvert);
 
-		QMetaObject::invokeMethod(this, done, Qt::QueuedConnection);
+		QMetaObject::invokeMethod(this, [done, ok] { done(ok); }, Qt::QueuedConnection);
 	});
 }
 
@@ -1068,6 +1074,11 @@ void CaptureWindow::onOtherSettingsClicked() {
 		return;
 
 	OtherSettingsDialog::Values initial;
+	for (auto &row : motorRows_) {
+		if (row.motor)
+			row.motor->stopJog();
+	}
+	numpadJogActive_ = {};
 	initial.exportSettings = hqcore::ExportSettings::load(kHardwareConfigPath);
 	initial.ftp = hqcore::FtpConfig::loadForEditing(kFtpConfigPath);
 	// The direction flags shown come from the file rather than the open
@@ -1078,14 +1089,16 @@ void CaptureWindow::onOtherSettingsClicked() {
 	if (hwConfig) {
 		initial.invert = {hwConfig->feeder.invert, hwConfig->filmdrive.invert,
 				  hwConfig->pickup.invert};
+		initial.microstepping = {hwConfig->feeder.microstepping, hwConfig->filmdrive.microstepping,
+					 hwConfig->pickup.microstepping};
 		for (int i = 0; i < 3; ++i)
 			motorAvailable[i] = motorRows_[i].motor.has_value();
 	}
 
 	OtherSettingsDialog dialog(
 		initial, motorAvailable,
-		[this](int motor, bool invert, std::function<void()> done) {
-			runMotorTest(motor, invert, std::move(done));
+		[this](int motor, bool invert, bool calibrate, std::function<void(bool)> done) {
+			runMotorTest(motor, invert, calibrate, std::move(done));
 		},
 		this);
 	if (dialog.exec() != QDialog::Accepted)
@@ -1093,24 +1106,33 @@ void CaptureWindow::onOtherSettingsClicked() {
 
 	const auto values = dialog.values();
 	QStringList failures;
-	if (!values.ftp.save(kFtpConfigPath))
+	const bool ftpChanged = values.ftp != initial.ftp;
+	const bool exportChanged = values.exportSettings != initial.exportSettings;
+	if (ftpChanged && !values.ftp.save(kFtpConfigPath))
 		failures << QString("Could not write %1.").arg(QString::fromStdString(kFtpConfigPath));
-	if (!values.exportSettings.save(kHardwareConfigPath))
+	if (exportChanged && !values.exportSettings.save(kHardwareConfigPath))
 		failures << QString("Could not write the export mode to %1.").arg(QString::fromStdString(kHardwareConfigPath));
-	if (hwConfig && values.invert != initial.invert) {
-		if (hqcore::HardwareConfig::saveMotorInverts(kHardwareConfigPath, values.invert[0],
-							     values.invert[1], values.invert[2])) {
-			for (int i = 0; i < 3; ++i) {
-				if (motorRows_[i].motor)
-					motorRows_[i].motor->setInvert(values.invert[i]);
-			}
-		} else {
-			failures << QString("Could not write the motor directions to %1.")
+	if (hwConfig && (values.invert != initial.invert || values.microstepping != initial.microstepping)) {
+		if (!hqcore::HardwareConfig::saveMotorSettings(kHardwareConfigPath, values.invert,
+							       values.microstepping)) {
+			failures << QString("Could not write the motor settings to %1.")
 					    .arg(QString::fromStdString(kHardwareConfigPath));
+		} else if (const auto updated = hqcore::HardwareConfig::load(kHardwareConfigPath)) {
+			const std::array configs{updated->feeder, updated->filmdrive, updated->pickup};
+			for (int i = 0; i < 3; ++i) {
+				if (auto &motor = motorRows_[i].motor) {
+					motor->setInvert(configs[i].invert);
+					motor->setSpeedLimits(configs[i].minSpeed, configs[i].maxSpeed);
+				}
+			}
+			applyFilmFormat(filmFormatCombo_->currentText());
+		} else {
+			failures << "The new motor settings could not be loaded.";
 		}
 	}
 
-	applyExportSettings();
+	if (ftpChanged || exportChanged)
+		applyExportSettings();
 
 	if (!failures.isEmpty()) {
 		QMessageBox::warning(this, "Settings not fully saved", failures.join("\n"));

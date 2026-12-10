@@ -78,6 +78,45 @@ Captured frames are written to `/dev/shm/<NNNNN>.dng|jpg`, then moved to
 `<ftp path>/<project>/` or moved to `<localFilePath>/<project>/`, and removed
 from `/dev/shm/complete/` once safely there.
 
+## Microstepping check
+
+Open **Other settings** and select **Calibrate** next to the motor. Mark the
+shaft of the 1.8° motor, select **Start test**, then choose how far the mark
+turned. With the TMC2208 in STEP/DIR mode, one full turn indicates 1/8 and
+half a turn indicates 1/16. Two and four turns indicate 1/4 and 1/2. A quarter
+turn is outside the supported hardware settings for this test.
+
+Select **Use result**, then **Save**. If no calibration reference was already
+saved, the first measurement becomes the reference for the stored profile.
+Later measurements scale the profile's step counts, rates and speed limits
+relative to that reference.
+
+### Optional command-line check
+
+On the Pi, close both capture applications and remove film and reel load. Mark
+the motor shaft before starting. With the Python bindings for libgpiod 2.x
+installed, send 800 rising STEP edges to one motor:
+
+```bash
+/usr/bin/python3 tools/calibrar_microstepping.py mover \
+    --config ~/.config/c-gugusse/hardwarecfg.json --motor pickup
+```
+
+For Gugusse Roller, use its `hardwarecfg.json` as `--config`. Measure the total
+angle, including any full turns. For example, 90 degrees with an 800-pulse
+test on a 1.8-degree motor gives 1/16 microstepping:
+
+```bash
+/usr/bin/python3 tools/calibrar_microstepping.py calcular \
+    --pulsos 800 --angulo 90 --referencia 8
+```
+
+Use `--paso-motor` for a different full-step angle and `--relacion` for the
+number of motor revolutions per revolution of the observed shaft. Set
+`--referencia` to the microstepping used to tune the existing profile. The
+factor applies to step distances and rates in that profile. Keep timing values
+and validate one frame advance on a test strip before saving any changes.
+
 ## Other settings
 
 The *Other settings...* button (bottom of the window, disabled while a sequence

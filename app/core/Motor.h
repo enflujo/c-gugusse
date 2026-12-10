@@ -89,6 +89,10 @@ public:
 	// all later setDirection()/move calls. Not thread-safe against a
 	// move in progress - only call while the motor is idle.
 	void setInvert(bool invert) { config_.invert = invert; }
+	void setSpeedLimits(double minimum, double maximum) {
+		config_.minSpeed = minimum;
+		config_.maxSpeed = maximum;
+	}
 
 	// pinEnable is active-low (0 = enabled), matching
 	// TrinamicSilentMotor.enable()/disable() in ../GugusseRoller.

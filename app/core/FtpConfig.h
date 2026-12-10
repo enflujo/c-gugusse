@@ -13,6 +13,7 @@ struct FtpConfig {
 	std::string user;
 	std::string passwd;
 	std::string path; // server-side base directory, e.g. "/Capture"
+	bool operator==(const FtpConfig &) const = default;
 
 	// Loads from `path`. Returns std::nullopt if the file is missing,
 	// malformed, or any field is absent - there's no safe made-up
