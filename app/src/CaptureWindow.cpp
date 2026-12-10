@@ -95,8 +95,8 @@ constexpr const char *kReelDirectionNames[2] = {"CCW", "CW"};
 // pickup's top-to-bottom row order in motorRows_ (MotorFeeder=0,
 // MotorFilmdrive=1, MotorPickup=2 - if that enum's order ever changes,
 // update motorIndex below to match), and left/middle/right within each
-// row mirrors ccw/toggle/cw.
-enum class MotorKeyAction { Ccw, Toggle, Cw };
+// row mirrors the left jog, power, and right jog buttons.
+enum class MotorKeyAction { JogLeft, Toggle, JogRight };
 struct MotorKeyMapping {
 	int motorIndex;
 	MotorKeyAction action;
@@ -105,23 +105,23 @@ struct MotorKeyMapping {
 std::optional<MotorKeyMapping> motorKeyMappingFor(int key) {
 	switch (key) {
 	case Qt::Key_7:
-		return MotorKeyMapping{0, MotorKeyAction::Ccw};
+		return MotorKeyMapping{0, MotorKeyAction::JogLeft};
 	case Qt::Key_8:
 		return MotorKeyMapping{0, MotorKeyAction::Toggle};
 	case Qt::Key_9:
-		return MotorKeyMapping{0, MotorKeyAction::Cw};
+		return MotorKeyMapping{0, MotorKeyAction::JogRight};
 	case Qt::Key_4:
-		return MotorKeyMapping{1, MotorKeyAction::Ccw};
+		return MotorKeyMapping{1, MotorKeyAction::JogLeft};
 	case Qt::Key_5:
 		return MotorKeyMapping{1, MotorKeyAction::Toggle};
 	case Qt::Key_6:
-		return MotorKeyMapping{1, MotorKeyAction::Cw};
+		return MotorKeyMapping{1, MotorKeyAction::JogRight};
 	case Qt::Key_1:
-		return MotorKeyMapping{2, MotorKeyAction::Ccw};
+		return MotorKeyMapping{2, MotorKeyAction::JogLeft};
 	case Qt::Key_2:
 		return MotorKeyMapping{2, MotorKeyAction::Toggle};
 	case Qt::Key_3:
-		return MotorKeyMapping{2, MotorKeyAction::Cw};
+		return MotorKeyMapping{2, MotorKeyAction::JogRight};
 	default:
 		return std::nullopt;
 	}
@@ -202,7 +202,7 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 	reelDirectionCombo_->addItem(QIcon(kCcwIconPath), kReelDirectionNames[0]);
 	reelDirectionCombo_->addItem(QIcon(kCwIconPath), kReelDirectionNames[1]);
 	reelDirectionCombo_->setToolTip(
-		"Direction the feeder and pickup both turn during a sequence.");
+		"Direction Feeder and Pickup turn when advancing manually or during a sequence.");
 	// The popup list defaults to the combo's own width, which with the
 	// icons is too narrow and elides "CCW" to dots - size it to its items.
 	reelDirectionCombo_->view()->setMinimumWidth(
@@ -1173,13 +1173,13 @@ void CaptureWindow::keyPressEvent(QKeyEvent *event) {
 			MotorRow &row = motorRows_[mapping->motorIndex];
 			if (row.motor) {
 				switch (mapping->action) {
-				case MotorKeyAction::Ccw:
-					row.motor->startJog(hqcore::MotorDirection::Ccw);
-					numpadJogActive_[mapping->motorIndex] = row.motor->isEnabled();
+				case MotorKeyAction::JogLeft:
+					numpadJogActive_[mapping->motorIndex] =
+						startManualJog(mapping->motorIndex, hqcore::MotorDirection::Ccw);
 					break;
-				case MotorKeyAction::Cw:
-					row.motor->startJog(hqcore::MotorDirection::Cw);
-					numpadJogActive_[mapping->motorIndex] = row.motor->isEnabled();
+				case MotorKeyAction::JogRight:
+					numpadJogActive_[mapping->motorIndex] =
+						startManualJog(mapping->motorIndex, hqcore::MotorDirection::Cw);
 					break;
 				case MotorKeyAction::Toggle:
 					onMotorPowerClicked(mapping->motorIndex);
@@ -1216,12 +1216,26 @@ bool CaptureWindow::isMotorControlButtonFocused() const {
 	if (!focused)
 		return false;
 	for (const auto &row : motorRows_) {
-		if (focused == row.ccwButton || focused == row.powerButton ||
-		    focused == row.cwButton) {
+		if (focused == row.leftJogButton || focused == row.powerButton ||
+		    focused == row.rightJogButton) {
 			return true;
 		}
 	}
 	return false;
+}
+
+bool CaptureWindow::startManualJog(int motorIndex, hqcore::MotorDirection direction) {
+	auto &motor = motorRows_[motorIndex].motor;
+	if (sequenceRunning_ || !motor || !motor->isEnabled())
+		return false;
+
+	// The reels' right button advances in the selected winding direction.
+	// Filmdrive uses its physical rotation directions for both buttons.
+	if (motorIndex != MotorFilmdrive && selectedReelDirection() == hqcore::MotorDirection::Ccw)
+		direction = direction == hqcore::MotorDirection::Cw ? hqcore::MotorDirection::Ccw
+							    : hqcore::MotorDirection::Cw;
+	motor->startJog(direction);
+	return true;
 }
 
 void CaptureWindow::setUpMotors(QWidget *central, QVBoxLayout *layout) {
@@ -1265,6 +1279,7 @@ void CaptureWindow::setUpMotors(QWidget *central, QVBoxLayout *layout) {
 
 	for (int i = 0; i < 3; ++i) {
 		MotorRow &row = motorRows_[i];
+		const bool isFilmdrive = i == MotorFilmdrive;
 		row.motor = hqcore::Motor::open(specs[i].config, specs[i].decelerateOnStop,
 						     specs[i].startEnabled);
 
@@ -1278,18 +1293,20 @@ void CaptureWindow::setUpMotors(QWidget *central, QVBoxLayout *layout) {
 		auto *nameLabel = new QLabel(specs[i].label, central);
 		rowLayout->addWidget(nameLabel);
 
-		row.ccwButton = new QPushButton(central);
-		row.ccwButton->setIcon(ccwIcon);
-		rowLayout->addWidget(row.ccwButton);
+		row.leftJogButton = new QPushButton(central);
+		row.leftJogButton->setIcon(ccwIcon);
+		row.leftJogButton->setToolTip(isFilmdrive ? "Jog counterclockwise" : "Reverse reel");
+		rowLayout->addWidget(row.leftJogButton);
 
 		row.powerButton = new QPushButton(central);
 		row.powerButton->setIcon(row.motor && row.motor->isEnabled() ? powerOnIcon
 									      : powerOffIcon);
 		rowLayout->addWidget(row.powerButton);
 
-		row.cwButton = new QPushButton(central);
-		row.cwButton->setIcon(cwIcon);
-		rowLayout->addWidget(row.cwButton);
+		row.rightJogButton = new QPushButton(central);
+		row.rightJogButton->setIcon(cwIcon);
+		row.rightJogButton->setToolTip(isFilmdrive ? "Jog clockwise" : "Advance reel");
+		rowLayout->addWidget(row.rightJogButton);
 
 		row.speedLabel = new QLabel(central);
 		row.speedLabel->setMinimumWidth(62);
@@ -1305,26 +1322,24 @@ void CaptureWindow::setUpMotors(QWidget *central, QVBoxLayout *layout) {
 		motorsRow->addLayout(rowLayout, 1);
 
 		if (!row.motor) {
-			row.ccwButton->setEnabled(false);
+			row.leftJogButton->setEnabled(false);
 			row.powerButton->setEnabled(false);
-			row.cwButton->setEnabled(false);
+			row.rightJogButton->setEnabled(false);
 			continue;
 		}
 
 		// Press-and-hold jog for enabled motors.
-		connect(row.ccwButton, &QPushButton::pressed, this, [this, i] {
-			if (motorRows_[i].motor)
-				motorRows_[i].motor->startJog(hqcore::MotorDirection::Ccw);
+		connect(row.leftJogButton, &QPushButton::pressed, this, [this, i] {
+			startManualJog(i, hqcore::MotorDirection::Ccw);
 		});
-		connect(row.ccwButton, &QPushButton::released, this, [this, i] {
+		connect(row.leftJogButton, &QPushButton::released, this, [this, i] {
 			if (motorRows_[i].motor)
 				motorRows_[i].motor->stopJog();
 		});
-		connect(row.cwButton, &QPushButton::pressed, this, [this, i] {
-			if (motorRows_[i].motor)
-				motorRows_[i].motor->startJog(hqcore::MotorDirection::Cw);
+		connect(row.rightJogButton, &QPushButton::pressed, this, [this, i] {
+			startManualJog(i, hqcore::MotorDirection::Cw);
 		});
-		connect(row.cwButton, &QPushButton::released, this, [this, i] {
+		connect(row.rightJogButton, &QPushButton::released, this, [this, i] {
 			if (motorRows_[i].motor)
 				motorRows_[i].motor->stopJog();
 		});
@@ -1703,9 +1718,9 @@ void CaptureWindow::startSequence() {
 	// the whole run - quitting mid-sequence would leave that unattended.
 	quitButton_->setEnabled(false);
 	for (auto &row : motorRows_) {
-		row.ccwButton->setEnabled(false);
+		row.leftJogButton->setEnabled(false);
 		row.powerButton->setEnabled(false);
-		row.cwButton->setEnabled(false);
+		row.rightJogButton->setEnabled(false);
 	}
 
 	sequenceRunning_ = true;
@@ -1806,9 +1821,9 @@ void CaptureWindow::onSequenceFinished() {
 	for (auto &row : motorRows_) {
 		if (!row.motor)
 			continue;
-		row.ccwButton->setEnabled(true);
+		row.leftJogButton->setEnabled(true);
 		row.powerButton->setEnabled(true);
-		row.cwButton->setEnabled(true);
+		row.rightJogButton->setEnabled(true);
 		// A fault disables motors outright (unlike a normal or
 		// emergency stop, both of which leave them enabled) - resync
 		// the power icon to whatever actually happened.

@@ -212,9 +212,9 @@ private:
 	// guessing at wiring.
 	struct MotorRow {
 		std::optional<hqcore::Motor> motor;
-		QPushButton *ccwButton = nullptr;
+		QPushButton *leftJogButton = nullptr;
 		QPushButton *powerButton = nullptr;
-		QPushButton *cwButton = nullptr;
+		QPushButton *rightJogButton = nullptr;
 		// Small dot on the left of the row showing sensorTriggered()
 		// live (see onSensorPollTimer()) - not updated on every GPIO
 		// change, just polled at kSensorPollMs, which is plenty for a
@@ -229,10 +229,11 @@ private:
 	std::array<MotorRow, 3> motorRows_;
 
 	void setUpMotors(QWidget *central, QVBoxLayout *layout);
+	bool startManualJog(int motorIndex, hqcore::MotorDirection direction);
 	QTimer *sensorPollTimer_ = nullptr;
 
 	// True while focus is on any of the 9 manual motor buttons (any
-	// row's ccw/power/cw) - gates whether keyPressEvent() treats a
+	// row's jog or power buttons) - gates whether keyPressEvent() treats a
 	// numpad key as a motor shortcut at all.
 	bool isMotorControlButtonFocused() const;
 	// Indexed by MotorIndex: true while that motor's jog was started by
@@ -363,9 +364,8 @@ private:
 	// onFilmFormatChanged() so they can't drift apart. Returns whether
 	// the format loaded successfully.
 	bool applyFilmFormat(const QString &name);
-	// Which way feeder and pickup both turn during a sequence (one
-	// setting for both). Persisted to preferences.json with the film
-	// format; read once at sequence start, and locked while one runs.
+	// Winding direction for feeder and pickup when advancing manually or
+	// during a sequence. Saved with the film format and locked during a run.
 	QComboBox *reelDirectionCombo_ = nullptr;
 	hqcore::MotorDirection selectedReelDirection() const;
 	// selectedReelDirection() snapshotted by startSequence() on the GUI
