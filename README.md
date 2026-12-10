@@ -8,7 +8,7 @@ Capture software for the Gugusse Compact, a film scanner built around a Raspberr
 ## Features
 
 - Live colour preview, with a click-to-zoom 1:1 raw view for checking focus
-- Histogram of the sensor's **raw 12-bit values** (0-4095, clipping in red)
+- RGB histogram of the sensor's **raw 12-bit values**, with area selection and highlight clipping per channel
 - Single exposure setting, red/blue white-balance gains (no auto-exposure,
   no auto-white-balance), brightness / contrast / saturation
 - Save as **DNG** (12-bit raw) or **JPG** (ISP-processed) - dropdown
@@ -77,6 +77,19 @@ Captured frames are written to `/dev/shm/<NNNNN>.dng|jpg`, then moved to
 `/dev/shm/complete/`, from where they are either uploaded over FTP to
 `<ftp path>/<project>/` or moved to `<localFilePath>/<project>/`, and removed
 from `/dev/shm/complete/` once safely there.
+
+## RAW histogram
+
+Open **Histogram** to see the red, green and blue distributions, with shadows
+on the left and highlights on the right. The dashed line marks the sensor's
+black level. The **Clipped** column shows the percentage of sampled values
+that reached the sensor's white level in each channel.
+
+Choose **Select area** and drag a box over the film in the preview. The blue
+outline marks the area measured by the RGB graphs and percentages. The header
+also names any clipped channels in the full frame. Use **Full frame** to
+measure the entire image again. The selection stays in sensor coordinates
+when you flip or zoom the preview.
 
 ## Focus peaking
 

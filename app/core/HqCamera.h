@@ -101,7 +101,7 @@ class HqCamera {
 public:
 	// A preview frame, plus (if the histogram is enabled) the histogram of
 	// the same frame's raw 12-bit values.
-	using PreviewCallback = std::function<void(PreviewFrame, const Histogram *)>;
+	using PreviewCallback = std::function<void(PreviewFrame, std::optional<Histogram>)>;
 
 	// Opens the first camera libcamera finds. On failure returns nullptr and
 	// fills `error` with a message fit to show the user.
@@ -134,6 +134,8 @@ public:
 	// Histogram of the raw frame is only computed while enabled (it costs
 	// a pass over the frame's memory); off by default.
 	void setHistogramEnabled(bool enabled);
+	// Region in full-sensor coordinates, independent of the preview zoom.
+	void setHistogramArea(std::optional<RawArea> area);
 
 	// Zoom mode: while set, the preview shows the unprocessed 1:1 raw crop
 	// (see PreviewFrame::zoomed) centred on this SENSOR-space (x, y).

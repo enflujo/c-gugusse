@@ -143,7 +143,7 @@ int formatIndex(CaptureFormat f) { return f == CaptureFormat::Dng ? 0 : 1; }
 } // namespace
 
 CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
-	qRegisterMetaType<QVector<quint32>>();
+	qRegisterMetaType<std::optional<hqcore::Histogram>>();
 
 	auto *central = new QWidget(this);
 	auto *layout = new QVBoxLayout(central);
@@ -261,9 +261,6 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 	layout->addWidget(focusIndicator_);
 
 	histogramWidget_ = new HistogramWidget(central);
-	// Fixed height, so showing/hiding it takes exactly that much from the
-	// preview (the only stretchy widget) and never resizes the window.
-	histogramWidget_->setFixedHeight(140);
 	histogramWidget_->hide();
 	layout->addWidget(histogramWidget_);
 
@@ -316,6 +313,20 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 		&CaptureWindow::onManualCaptureFinished);
 	connect(histogramToggleButton_, &QPushButton::toggled, this,
 		&CaptureWindow::onHistogramToggled);
+	connect(histogramWidget_, &HistogramWidget::selectionToggled, this, [this](bool selecting) {
+		previewLabel_->setAreaSelectionEnabled(selecting);
+		if (selecting && camera_ && zoomed_) {
+			zoomed_ = false;
+			camera_->setZoom(std::nullopt);
+			focusIndicator_->reset();
+		}
+	});
+	connect(histogramWidget_, &HistogramWidget::fullFrameRequested, this, [this] {
+		histogramWidget_->setSelecting(false);
+		setHistogramArea(std::nullopt);
+	});
+	connect(previewLabel_, &ClickableLabel::areaSelected, this,
+		&CaptureWindow::onHistogramAreaSelected);
 	connect(peakingButton_, &QPushButton::toggled, this, [this](bool enabled) {
 		focusIndicator_->reset(kFocusSettleMs);
 		focusIndicator_->setVisible(enabled);
@@ -503,22 +514,22 @@ std::optional<QString> CaptureWindow::setUpCamera() {
 
 std::optional<QString> CaptureWindow::startCameraStream(CaptureFormat format) {
 	focusIndicator_->reset(kFocusSettleMs);
+	histogramWidget_->setArea(histogramArea_);
 	std::string error;
 	const bool ok = camera_->start(
 		format,
-		[this](hqcore::PreviewFrame frame, const hqcore::Histogram *hist) {
+		[this](hqcore::PreviewFrame frame, std::optional<hqcore::Histogram> histogram) {
 			QImage image(frame.rgb.data(), frame.width, frame.height, frame.width * 3,
 				     QImage::Format_RGB888);
-			QVector<quint32> bins;
-			if (hist) {
-				bins.resize(static_cast<int>(hist->bins.size()));
-				std::copy(hist->bins.begin(), hist->bins.end(), bins.begin());
-			}
-			emit frameReady(image.copy(), frame.zoomed, std::move(bins));
+			emit frameReady(image.copy(), frame.zoomed, std::move(histogram));
 		},
 		error);
 	if (!ok)
 		return QString("Failed to start the camera: %1").arg(QString::fromStdString(error));
+	if (const auto &area = histogramArea_;
+	    area && (area->x + area->width > camera_->rawWidth() ||
+		     area->y + area->height > camera_->rawHeight()))
+		setHistogramArea(std::nullopt);
 	return std::nullopt;
 }
 
@@ -597,6 +608,8 @@ void CaptureWindow::stopCameraForFault() {
 	if (camera_)
 		camera_->stop();
 	focusIndicator_->showPaused();
+	histogramWidget_->setSelecting(false);
+	histogramWidget_->setArea(histogramArea_);
 	previewLabel_->clear();
 	previewLabel_->setText(
 		"Camera stopped: sequence fault.\nAcknowledge the fault dialog to resume.");
@@ -617,7 +630,8 @@ void CaptureWindow::resumeCameraAfterFaultAcknowledged() {
 	sequenceButton_->setEnabled(filmFormat_.has_value());
 }
 
-void CaptureWindow::onFrameReady(QImage image, bool zoomed, QVector<quint32> histogram) {
+void CaptureWindow::onFrameReady(QImage image, bool zoomed,
+				 std::optional<hqcore::Histogram> histogram) {
 	// Preview-only orientation/colour toggles (see the members' comment in
 	// the header) - never touch the raw frame data, just what's drawn.
 	if (hFlip_ || vFlip_)
@@ -649,16 +663,32 @@ void CaptureWindow::onFrameReady(QImage image, bool zoomed, QVector<quint32> his
 		painter.setPen(QPen(Qt::white, 1, Qt::DashLine));
 		painter.drawRect(box);
 	}
+	if (histogramToggleButton_->isChecked() && histogramArea_ && !zoomed &&
+	    !preview.isNull() && camera_->rawWidth() > 0 && camera_->rawHeight() > 0) {
+		const auto &area = *histogramArea_;
+		const double sx = static_cast<double>(preview.width()) / camera_->rawWidth();
+		const double sy = static_cast<double>(preview.height()) / camera_->rawHeight();
+		const int x = hFlip_ ? camera_->rawWidth() - area.x - area.width : area.x;
+		const int y = vFlip_ ? camera_->rawHeight() - area.y - area.height : area.y;
+		const QRectF box(x * sx, y * sy, area.width * sx, area.height * sy);
+		QPainter painter(&preview);
+		painter.setPen(QPen(Qt::black, 4));
+		painter.drawRect(box);
+		painter.setPen(QPen(QColor(100, 222, 250), 2));
+		painter.drawRect(box);
+	}
 	previewLabel_->setPixmap(preview);
 	displayedZoomed_ = zoomed;
 	displayedHFlip_ = hFlip_;
 	displayedVFlip_ = vFlip_;
 
-	if (!histogram.isEmpty() && histogramToggleButton_->isChecked())
-		histogramWidget_->setData(histogram);
+	if (histogram && histogramToggleButton_->isChecked())
+		histogramWidget_->setData(std::move(*histogram));
 }
 
 void CaptureWindow::onHistogramToggled(bool enabled) {
+	histogramWidget_->setSelecting(false);
+	histogramWidget_->setArea(histogramArea_);
 	histogramWidget_->setVisible(enabled);
 	if (camera_)
 		camera_->setHistogramEnabled(enabled);
@@ -666,6 +696,43 @@ void CaptureWindow::onHistogramToggled(bool enabled) {
 		histogramAutoOffTimer_->start();
 	else
 		histogramAutoOffTimer_->stop();
+}
+
+void CaptureWindow::setHistogramArea(std::optional<hqcore::RawArea> area) {
+	histogramArea_ = area;
+	histogramWidget_->setArea(area);
+	if (camera_)
+		camera_->setHistogramArea(area);
+}
+
+QRect CaptureWindow::previewImageRect() const {
+	return QStyle::alignedRect(previewLabel_->layoutDirection(), previewLabel_->alignment(),
+				   previewLabel_->pixmap().size(), previewLabel_->contentsRect());
+}
+
+void CaptureWindow::onHistogramAreaSelected(QRect selection) {
+	if (!camera_ || displayedZoomed_)
+		return;
+	const QRect imageRect = previewImageRect();
+	selection = selection.intersected(imageRect);
+	if (selection.width() < 8 || selection.height() < 8)
+		return;
+
+	const double sx = static_cast<double>(camera_->rawWidth()) / imageRect.width();
+	const double sy = static_cast<double>(camera_->rawHeight()) / imageRect.height();
+	const int left = static_cast<int>(std::floor((selection.left() - imageRect.left()) * sx));
+	const int top = static_cast<int>(std::floor((selection.top() - imageRect.top()) * sy));
+	const int right = std::min(camera_->rawWidth(),
+		static_cast<int>(std::ceil((selection.right() + 1 - imageRect.left()) * sx)));
+	const int bottom = std::min(camera_->rawHeight(),
+		static_cast<int>(std::ceil((selection.bottom() + 1 - imageRect.top()) * sy)));
+	if (right - left < 2 || bottom - top < hqcore::kHistogramRowPeriod)
+		return;
+
+	const int x = displayedHFlip_ ? camera_->rawWidth() - right : left;
+	const int y = displayedVFlip_ ? camera_->rawHeight() - bottom : top;
+	setHistogramArea(hqcore::RawArea{x, y, right - left, bottom - top});
+	histogramWidget_->setSelecting(false);
 }
 
 void CaptureWindow::onLightToggled(bool on) {
@@ -700,11 +767,9 @@ void CaptureWindow::onPreviewClicked(QPoint pos) {
 		return;
 	}
 
-	const QPixmap pix = previewLabel_->pixmap();
-	if (pix.isNull() || displayedZoomed_)
+	if (previewLabel_->pixmap().isNull() || displayedZoomed_)
 		return;
-	const QRect imageRect = QStyle::alignedRect(previewLabel_->layoutDirection(),
-		previewLabel_->alignment(), pix.size(), previewLabel_->contentsRect());
+	const QRect imageRect = previewImageRect();
 	if (!imageRect.contains(pos))
 		return;
 

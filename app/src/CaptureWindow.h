@@ -3,7 +3,6 @@
 #include <QImage>
 #include <QMainWindow>
 #include <QPoint>
-#include <QVector>
 
 #include <array>
 #include <atomic>
@@ -58,9 +57,8 @@ public:
 signals:
 	// Emitted from the camera thread's preview callback. The window lives
 	// on the GUI thread, so Qt delivers this via a queued connection.
-	// `histogram` is empty unless the histogram is enabled (then 4096 bins
-	// of the raw 12-bit values). `zoomed` marks the 1:1 raw crop view.
-	void frameReady(QImage image, bool zoomed, QVector<quint32> histogram);
+	// `histogram` is empty unless RAW histograms are enabled.
+	void frameReady(QImage image, bool zoomed, std::optional<hqcore::Histogram> histogram);
 	// Emitted from the background sequence thread (runSequenceLoop) -
 	// queued connection marshals the status text update / re-enabling
 	// of controls back onto the GUI thread.
@@ -90,8 +88,11 @@ protected:
 	void closeEvent(QCloseEvent *event) override;
 
 private slots:
-	void onFrameReady(QImage image, bool zoomed, QVector<quint32> histogram);
+	void onFrameReady(QImage image, bool zoomed, std::optional<hqcore::Histogram> histogram);
 	void onHistogramToggled(bool enabled);
+	void onHistogramAreaSelected(QRect selection);
+	void setHistogramArea(std::optional<hqcore::RawArea> area);
+	QRect previewImageRect() const;
 	void onLightToggled(bool on);
 	void onHFlipToggled(bool enabled);
 	void onVFlipToggled(bool enabled);
@@ -167,6 +168,7 @@ private:
 	FocusIndicator *focusIndicator_ = nullptr;
 	HistogramWidget *histogramWidget_ = nullptr;
 	QTimer *histogramAutoOffTimer_ = nullptr;
+	std::optional<hqcore::RawArea> histogramArea_;
 
 	// Preview-only orientation/colour toggles. hFlip_/vFlip_ are also
 	// recorded in captured DNGs' Orientation tag (see captureAndStage())
