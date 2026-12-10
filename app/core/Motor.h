@@ -77,6 +77,7 @@ public:
 
 	// pinEnable is active-low (0 = enabled), matching
 	// TrinamicSilentMotor.enable()/disable() in ../GugusseRoller.
+	// Disabling also stops and joins an active manual jog.
 	void enable();
 	void disable();
 	bool isEnabled() const { return enabled_; }
@@ -84,9 +85,7 @@ public:
 	// Starts a background jog thread ramping minSpeed->maxSpeed over the
 	// acceleration ramp in `direction`; call stopJog() to stop (e.g. on
 	// button release). Calling startJog() while already jogging restarts
-	// the ramp in the new direction. Safe to call regardless of enable
-	// state - like the real hardware, step pulses while disabled simply
-	// have no effect.
+	// the ramp in the new direction. A disabled motor stays idle.
 	void startJog(MotorDirection direction);
 
 	// Requests a stop and blocks until the motor has actually stopped -

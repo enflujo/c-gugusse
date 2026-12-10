@@ -26,11 +26,8 @@ constexpr char kConsumer[] = "gugusse-motor";
 // acceptable since these are brief, foreground operations.
 constexpr auto kSpinMargin = std::chrono::microseconds(50);
 
-// Toggles the step pin once at `speed` steps/sec, pacing against
-// `nextTick` (advanced by one period each call) - shared by every motion
-// primitive below. Two toggles per step: most step/dir drivers (this
-// project's included) latch a step on the STEP pin's rising edge only,
-// so a full low-high-low cycle is one step.
+// Pace STEP transitions at twice the requested step rate. The driver counts
+// rising edges, so a full low-high-low cycle is one step.
 void stepPinAt(GpioLine &stepLine, double speed, Clock::time_point &nextTick,
 	       bool &pinState) {
 	const auto period = std::chrono::duration_cast<Clock::duration>(
@@ -43,8 +40,14 @@ void stepPinAt(GpioLine &stepLine, double speed, Clock::time_point &nextTick,
 	}
 	pinState = !pinState;
 	stepLine.set(pinState ? 1 : 0);
-	nextTick += period;
+	const auto written = Clock::now();
+	// Rebase after a scheduling delay to avoid a burst of overdue transitions.
+	if (written - nextTick > period / 4)
+		nextTick = written + period;
+	else
+		nextTick += period;
 }
+
 } // namespace
 
 std::optional<Motor> Motor::open(MotorConfig config, bool decelerateOnStop,
@@ -135,6 +138,7 @@ void Motor::enable() {
 void Motor::disable() {
 	enableLine_.set(1);
 	enabled_ = false;
+	stopJog();
 }
 
 bool Motor::sensorTriggered() const {
@@ -150,6 +154,9 @@ void Motor::setDirection(MotorDirection direction) {
 }
 
 void Motor::startJog(MotorDirection direction) {
+	if (!enabled_)
+		return;
+
 	stopJog();
 	setDirection(direction);
 
@@ -234,6 +241,10 @@ MotionOutcome Motor::moveTriangleUntilSensor(MotorDirection direction, double sp
 
 		stepPinAt(stepLine_, lastSpeed, nextTick, pinState);
 	}
+
+	// An arm that was already at its sensor never started moving.
+	if (steps == 0)
+		return {abort ? MotionResult::Aborted : MotionResult::Success, 0};
 
 	// Measured the instant the sensor triggered, before the deceleration
 	// below - that's the real "time to reach the arm", what

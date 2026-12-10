@@ -1170,7 +1170,7 @@ void CaptureWindow::keyPressEvent(QKeyEvent *event) {
 		return;
 	}
 
-	if ((event->modifiers() & Qt::KeypadModifier) && !event->isAutoRepeat() &&
+	if (!sequenceRunning_ && (event->modifiers() & Qt::KeypadModifier) && !event->isAutoRepeat() &&
 	    isMotorControlButtonFocused()) {
 		if (auto mapping = motorKeyMappingFor(event->key())) {
 			MotorRow &row = motorRows_[mapping->motorIndex];
@@ -1178,11 +1178,11 @@ void CaptureWindow::keyPressEvent(QKeyEvent *event) {
 				switch (mapping->action) {
 				case MotorKeyAction::Ccw:
 					row.motor->startJog(hqcore::MotorDirection::Ccw);
-					numpadJogActive_[mapping->motorIndex] = true;
+					numpadJogActive_[mapping->motorIndex] = row.motor->isEnabled();
 					break;
 				case MotorKeyAction::Cw:
 					row.motor->startJog(hqcore::MotorDirection::Cw);
-					numpadJogActive_[mapping->motorIndex] = true;
+					numpadJogActive_[mapping->motorIndex] = row.motor->isEnabled();
 					break;
 				case MotorKeyAction::Toggle:
 					onMotorPowerClicked(mapping->motorIndex);
@@ -1314,9 +1314,7 @@ void CaptureWindow::setUpMotors(QWidget *central, QVBoxLayout *layout) {
 			continue;
 		}
 
-		// Press-and-hold jog, no interlock on enable state - matches
-		// the real hardware: step pulses while disabled simply have
-		// no effect, same as ../GugusseRoller's own wiring.
+		// Press-and-hold jog for enabled motors.
 		connect(row.ccwButton, &QPushButton::pressed, this, [this, i] {
 			if (motorRows_[i].motor)
 				motorRows_[i].motor->startJog(hqcore::MotorDirection::Ccw);
@@ -1525,12 +1523,14 @@ void CaptureWindow::runSequenceLoop() {
 		if (feederOutcome.result == MotionResult::Success) {
 			recordSensorTriggerForShortFault(MotorFeeder, feederOutcome.steps,
 							  fmt.feeder.ignoreInitial);
-			feederSpeedAdapter.recordCycleAndGetNextSpeed(feederOutcome.elapsedSeconds);
+			if (feederOutcome.steps > 0)
+				feederSpeedAdapter.recordCycleAndGetNextSpeed(feederOutcome.elapsedSeconds);
 		}
 		if (pickupOutcome.result == MotionResult::Success) {
 			recordSensorTriggerForShortFault(MotorPickup, pickupOutcome.steps,
 							  fmt.pickup.ignoreInitial);
-			pickupSpeedAdapter.recordCycleAndGetNextSpeed(pickupOutcome.elapsedSeconds);
+			if (pickupOutcome.steps > 0)
+				pickupSpeedAdapter.recordCycleAndGetNextSpeed(pickupOutcome.elapsedSeconds);
 		}
 		if (faultClaimed_) {
 			problemStop = true;
@@ -1638,6 +1638,11 @@ void CaptureWindow::startSequence() {
 	faultClaimed_ = false;
 	firstFault_ = std::nullopt;
 	shortsInARow_ = {};
+
+	// Finish manual motion before the sequence takes over the STEP lines.
+	for (auto &row : motorRows_)
+		row.motor->stopJog();
+	numpadJogActive_ = {};
 
 	for (auto &row : motorRows_) {
 		row.motor->enable();
@@ -1805,6 +1810,7 @@ void CaptureWindow::onMotorPowerClicked(int index) {
 
 	if (row.motor->isEnabled()) {
 		row.motor->disable();
+		numpadJogActive_[index] = false;
 		row.powerButton->setIcon(QIcon(kPowerOffIconPath));
 	} else {
 		row.motor->enable();
