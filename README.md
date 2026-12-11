@@ -1,7 +1,7 @@
 # Film capture software for the Gugusse Compact with the Raspberry Pi HQ camera
 
-[![Latest release](https://img.shields.io/github/v/release/meantux/c-gugusse)](https://github.com/meantux/c-gugusse/releases/latest)
-**[Download the latest .deb](https://github.com/meantux/c-gugusse/releases/latest)** - all versions on the [Releases page](https://github.com/meantux/c-gugusse/releases).
+[![Latest release](https://img.shields.io/github/v/release/enflujo/c-gugusse)](https://github.com/enflujo/c-gugusse/releases/latest)
+**[Download the latest stable .deb](https://github.com/enflujo/c-gugusse/releases/latest)** · [All releases, including test builds](https://github.com/enflujo/c-gugusse/releases)
 
 Capture software for the Gugusse Compact, a film scanner built around a Raspberry Pi and the **Raspberry Pi HQ camera** (Sony IMX477), driven through libcamera. Runs on a Raspberry Pi 4B (Raspberry Pi OS / Debian 13, 64-bit); the film is lit with white LEDs. Find the STL files and the instructions to build your own Gugusse Compact at [deniscarl.com](http://www.deniscarl.com) for free and without any subscriptions.
 
@@ -30,8 +30,9 @@ again.
 ## Install (Debian package)
 
 Download `c-gugusse_<version>_arm64.deb` from the
-[Releases page](https://github.com/meantux/c-gugusse/releases) (the newest is at
-the top, under *Assets*), then on the Raspberry Pi (Raspberry Pi OS, Debian 13 trixie, 64-bit):
+[Releases page](https://github.com/enflujo/c-gugusse/releases) under *Assets*.
+Open the file with the graphical package installer on Raspberry Pi OS Desktop
+(Debian 13 trixie, 64-bit). From a terminal, the equivalent command is:
 
     sudo apt install ./c-gugusse_<version>_arm64.deb
 
@@ -41,9 +42,15 @@ back in once. Other users: `sudo adduser <user> gpio && sudo adduser <user> vide
 Start it from the menu (*Graphics > Gugusse film scanner*) or run `c-gugusse`.
 
 To build the package yourself, on the Pi: `./build-deb.sh` (result in `..`).
-Publishing a release: `git tag v0.1.0 && git push --tags` - GitHub Actions
-(`.github/workflows/deb.yml`) builds the `.deb` and attaches it to a Release.
-Bump `debian/changelog` (and `VERSION` in `app/CMakeLists.txt`) first.
+
+## Publish a release
+
+1. Enable workflows if GitHub prompts you on the repository's [Actions tab](https://github.com/enflujo/c-gugusse/actions).
+2. Push to `main`. **Paquete Raspberry Pi** builds a `.deb` you can download from **Artifacts** on the run page.
+3. To publish, open **Actions → Paquete Raspberry Pi → Run workflow**, select `main` and enter an unused version without `v`. Choose **prueba** for a pre-release or **normal** to mark the release as **Latest**. Use `X.Y.Z` for either channel or `X.Y.Z-rcN` for a test release. A candidate such as `1.0.3-rc1` installs as Debian version `1.0.3~rc1`, below the final `1.0.3`.
+4. After the run succeeds, open [Releases](https://github.com/enflujo/c-gugusse/releases) and download the `arm64.deb` and `SHA256SUMS.txt` under **Assets**. The workflow downloads both from the draft and checks the checksum before publishing it.
+
+The workflow uses the entered version for the package and tag. If uploading or verifying the draft fails, use **Re-run failed jobs** on the same run to retry. If the release is already public, publish corrections under a new version.
 
 ## Build from source (development)
 
