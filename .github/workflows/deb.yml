@@ -33,7 +33,7 @@ jobs:
     # build in the same environment.
     container: debian:trixie
     outputs:
-      version: ${{ steps.package.outputs.version }}
+      asset: ${{ steps.verify.outputs.asset }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,18 +105,21 @@ jobs:
         run: lintian --no-tag-display-limit ../c-gugusse_*.deb || true
 
       - name: Comprobar el paquete y calcular SHA-256
+        id: verify
         env:
           DEB_VERSION: ${{ steps.package.outputs.version }}
         run: |
-          filename="c-gugusse_${DEB_VERSION}_arm64.deb"
-          package="../$filename"
+          package="../c-gugusse_${DEB_VERSION}_arm64.deb"
           [[ "$(dpkg-deb -f "$package" Package)" == c-gugusse ]]
           [[ "$(dpkg-deb -f "$package" Architecture)" == arm64 ]]
           [[ "$(dpkg-deb -f "$package" Version)" == "$DEB_VERSION" ]]
+          # GitHub normalizes special characters in asset names, including ~.
+          filename="c-gugusse_${DEB_VERSION/\~/-}_arm64.deb"
           mkdir dist
-          cp "$package" dist/
+          cp "$package" "dist/$filename"
           cd dist
           sha256sum "$filename" > SHA256SUMS.txt
+          printf 'asset=%s\n' "$filename" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -142,12 +145,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          DEB_VERSION: ${{ needs.build.outputs.version }}
+          DEB_ASSET: ${{ needs.build.outputs.asset }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_CHANNEL: ${{ inputs.canal }}
         run: |
           tag="v$RELEASE_VERSION"
-          filename="c-gugusse_${DEB_VERSION}_arm64.deb"
+          filename="$DEB_ASSET"
           sha256sum --check SHA256SUMS.txt
           [[ -s "$filename" ]]
 
