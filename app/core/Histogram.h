@@ -3,31 +3,39 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace hqcore {
 
-// Number of distinct values a 12-bit raw sample can take.
-constexpr size_t kRaw12Levels = 4096;
+struct RawArea {
+	int x;
+	int y;
+	int width;
+	int height;
 
-// A 4096-bin histogram over the sensor's true 12-bit raw values (0-4095).
-// Deliberately colour-agnostic: every Bayer photosite counts equally,
-// whatever its filter colour.
-struct Histogram {
-	std::array<uint32_t, kRaw12Levels> bins{};
+	bool operator==(const RawArea &) const = default;
 };
 
-// Adds the 12-bit samples of rows [0, height) of a raw frame into `out`
-// but only every `rowPeriod`-th pair of rows (rows y where
-// y % rowPeriod < 2) - a cheap, evenly-spread sub-sample that still
-// covers both rows of the Bayer pattern (so all filter colours). Pass
-// rowPeriod=2 to count every row.
-//
-// `rows` points at the first byte of row 0; `strideBytes` is the distance
-// in bytes between rows (libcamera's stride, which can exceed
-// width*2). Samples are unpacked 16-bit little-endian words; each is
-// shifted right by `shift` (0 for LSB-aligned 12-bit data, 4 for
-// MSB-aligned 16-bit) and anything above bit 11 is then masked off.
-void accumulateRaw12Histogram(Histogram &out, const uint8_t *rows, size_t strideBytes,
-			      int width, int height, int rowPeriod, int shift = 0);
+// The plot groups neighbouring RAW codes for display. Clipping is counted
+// separately at the exact sensor white code.
+constexpr int kHistogramBins = 256;
+constexpr int kRaw12White = 4095;
+constexpr int kHistogramRowPeriod = 16;
+
+struct HistogramChannel {
+	std::array<uint32_t, kHistogramBins> bins{};
+	uint32_t samples = 0;
+	uint32_t clipped = 0;
+};
+
+struct Histogram {
+	std::optional<RawArea> area;
+	int blackLevel = 256;
+	std::array<HistogramChannel, 3> fullFrame{};
+	std::array<HistogramChannel, 3> selected{};
+};
+
+void accumulateRaw12HistogramRow(Histogram &out, const uint8_t *row, int width, int y,
+				 const std::array<uint8_t, 4> &cfa, int shift = 0);
 
 } // namespace hqcore

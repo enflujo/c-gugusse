@@ -1,10 +1,22 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace hqcore {
+
+struct Microstepping {
+	int measured = 0;
+	int reference = 0;
+	bool operator==(const Microstepping &) const = default;
+	double scale() const { return measured && reference ? double(measured) / reference : 1.0; }
+};
+
+inline constexpr std::array<int, 4> kMicrostepDivisions{2, 4, 8, 16};
+inline constexpr int kCalibrationPulses = 1600;
+inline constexpr double kCalibrationPulseRate = 200.0;
 
 // One motor's wiring + speed limits, as read from hardwarecfg.json's
 // "feeder"/"filmdrive"/"pickup" sections - the exact same file and field
@@ -19,6 +31,7 @@ struct MotorConfig {
 	bool invert = false;
 	double minSpeed = 1.0;  // steps/sec
 	double maxSpeed = 1.0;  // steps/sec
+	Microstepping microstepping;
 
 	// The "arm"/"hole" detector sensor: stopPin reads stopState when
 	// triggered. pullUp/pullDown mirror hardwarecfg.json's "flags"
@@ -83,12 +96,8 @@ struct HardwareConfig {
 	static std::optional<std::vector<std::string>>
 	listFilmFormatNames(const std::string &path);
 
-	// Writes just the three motors' "invert" flags back to `path`
-	// (read-modify-write - the rest of the file, including key order, is
-	// preserved). Returns false on failure, including an unparseable
-	// existing file (left untouched) or a missing motor section.
-	static bool saveMotorInverts(const std::string &path, bool feeder, bool filmdrive,
-				      bool pickup);
+	static bool saveMotorSettings(const std::string &path, const std::array<bool, 3> &inverts,
+				      const std::array<Microstepping, 3> &microstepping);
 };
 
 } // namespace hqcore

@@ -16,6 +16,7 @@
 #include <QString>
 #include <QVBoxLayout>
 
+
 #include "../core/FtpTest.h"
 
 namespace {
@@ -35,12 +36,13 @@ constexpr MotorText kMotorText[3] = {
 	{"Main drive invert", "The skateboard wheel should turn counter-clockwise."},
 	{"Pickup invert", "The pickup plateau should turn clockwise."},
 };
+constexpr const char *kMotorNames[3] = {"Feeder", "Filmdrive", "Pickup"};
 } // namespace
 
 OtherSettingsDialog::OtherSettingsDialog(const Values &initial,
 					   std::array<bool, 3> motorAvailable,
 					   MotorTestFn testMotor, QWidget *parent)
-	: QDialog(parent), testMotor_(std::move(testMotor)) {
+	: QDialog(parent), microstepping_(initial.microstepping), testMotor_(std::move(testMotor)) {
 	setWindowTitle("Other settings");
 	setModal(true);
 
@@ -114,15 +116,21 @@ OtherSettingsDialog::OtherSettingsDialog(const Values &initial,
 				.arg(kMotorText[i].expected));
 		row->addWidget(motorTestButtons_[i]);
 		row->addWidget(invertChecks_[i]);
+		calibrationButtons_[i] = new QPushButton(motorsBox);
+		updateCalibrationButton(i);
+		row->addWidget(calibrationButtons_[i]);
 		row->addStretch(1);
 		motorsLayout->addLayout(row);
 		if (!motorAvailable[i]) {
 			motorTestButtons_[i]->setEnabled(false);
 			invertChecks_[i]->setEnabled(false);
+			calibrationButtons_[i]->setEnabled(false);
 			motorTestButtons_[i]->setToolTip("Motor unavailable (see hardwarecfg.json).");
 		}
 		connect(motorTestButtons_[i], &QPushButton::clicked, this,
 			[this, i] { onTestMotorClicked(i); });
+		connect(calibrationButtons_[i], &QPushButton::clicked, this,
+			[this, i] { onCalibrateMotorClicked(i); });
 	}
 	layout->addWidget(motorsBox);
 
@@ -134,6 +142,8 @@ OtherSettingsDialog::OtherSettingsDialog(const Values &initial,
 					     ? kModeLocal
 					     : kModeFtp);
 	onModeChanged();
+	initialExport_ = values().exportSettings;
+	initialFtp_ = currentFtp();
 
 	connect(modeCombo_, &QComboBox::currentIndexChanged, this,
 		&OtherSettingsDialog::onModeChanged);
@@ -183,6 +193,7 @@ OtherSettingsDialog::Values OtherSettingsDialog::values() const {
 					: hqcore::ExportSettings::Mode::Ftp;
 	v.exportSettings.localPath = localPathEdit_->text().trimmed().toStdString();
 	v.ftp = currentFtp();
+	v.microstepping = microstepping_;
 	for (int i = 0; i < 3; ++i)
 		v.invert[i] = invertChecks_[i]->isChecked();
 	return v;
@@ -203,6 +214,10 @@ void OtherSettingsDialog::accept() {
 	if (busy_)
 		return;
 	const Values v = values();
+	if (v.exportSettings == initialExport_ && v.ftp == initialFtp_) {
+		QDialog::accept();
+		return;
+	}
 
 	// Only the chosen export mode has to be usable - the other one's
 	// fields are kept as typed either way.
@@ -264,8 +279,81 @@ void OtherSettingsDialog::onTestMotorClicked(int motor) {
 	if (busy_ || !testMotor_)
 		return;
 	setBusy(true);
-	testMotor_(motor, invertChecks_[motor]->isChecked(), [this, motor] {
+	testMotor_(motor, invertChecks_[motor]->isChecked(), false, [this, motor](bool ok) {
 		setBusy(false);
-		QMessageBox::information(this, "Motor test", kMotorText[motor].expected);
+		if (ok)
+			QMessageBox::information(this, "Motor test", kMotorText[motor].expected);
+		else
+			QMessageBox::warning(this, "Motor test", "The motor test could not complete.");
+	});
+}
+
+void OtherSettingsDialog::updateCalibrationButton(int motor) {
+	const auto value = microstepping_[motor];
+	calibrationButtons_[motor]->setText(value.measured
+		? QString("Calibrate (1/%1)").arg(value.measured) : QString("Calibrate…"));
+}
+
+void OtherSettingsDialog::onCalibrateMotorClicked(int motor) {
+	if (busy_ || !testMotor_)
+		return;
+	const auto title = QString("Calibrate %1").arg(kMotorNames[motor]);
+	QMessageBox confirm(QMessageBox::Information, title,
+		"Remove the film and reel. Mark the motor shaft and watch how far the mark turns.",
+		QMessageBox::Cancel, this);
+	auto *start = confirm.addButton("Start test", QMessageBox::AcceptRole);
+	confirm.setDefaultButton(QMessageBox::Cancel);
+	confirm.exec();
+	if (confirm.clickedButton() != start)
+		return;
+
+	setBusy(true);
+	testMotor_(motor, invertChecks_[motor]->isChecked(), true, [this, motor, title](bool ok) {
+		setBusy(false);
+		if (!ok) {
+			QMessageBox::warning(this, title, "The test could not complete. Repeat the measurement.");
+			return;
+		}
+		QDialog result(this);
+		result.setWindowTitle(title);
+		auto *form = new QFormLayout(&result);
+		auto *rotation = new QComboBox(&result);
+		// With 1600 rising edges and a 200-step motor, turns = 8 / division.
+		rotation->addItem("Choose what you saw", 0);
+		rotation->addItem("One full turn", 8);
+		rotation->addItem("Half a turn", 16);
+		rotation->addItem("A quarter turn", -1);
+		rotation->addItem("Two full turns", 4);
+		rotation->addItem("Four full turns", 2);
+		rotation->addItem("Did not move / another amount", -2);
+		form->addRow("How far did the mark turn?", rotation);
+		auto *hint = new QLabel(&result);
+		hint->setWordWrap(true);
+		form->addRow(hint);
+		auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &result);
+		buttons->button(QDialogButtonBox::Ok)->setText("Use result");
+		form->addRow(buttons);
+		const auto update = [&] {
+			const int measured = rotation->currentData().toInt();
+			if (measured > 0)
+				hint->setText(QString("Driver setting: 1/%1 step").arg(measured));
+			else if (measured == -1)
+				hint->setText("Check that you marked the shaft of a 1.8° motor. A quarter turn cannot be identified in this test.");
+			else if (measured == -2)
+				hint->setText("No driver setting identified. Check that the motor can turn freely and repeat the test.");
+			else
+				hint->clear();
+			buttons->button(QDialogButtonBox::Ok)->setEnabled(measured > 0);
+		};
+		connect(rotation, &QComboBox::currentIndexChanged, &result, update);
+		connect(buttons, &QDialogButtonBox::accepted, &result, &QDialog::accept);
+		connect(buttons, &QDialogButtonBox::rejected, &result, &QDialog::reject);
+		update();
+		if (result.exec() == QDialog::Accepted) {
+			const int measured = rotation->currentData().toInt();
+			const int baseline = microstepping_[motor].reference;
+			microstepping_[motor] = {measured, baseline ? baseline : measured};
+			updateCalibrationButton(motor);
+		}
 	});
 }

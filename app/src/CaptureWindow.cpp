@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPushButton>
 #include <QSlider>
 #include <QStatusBar>
@@ -39,6 +40,7 @@
 #include "../core/Preferences.h"
 #include "../core/SpeedAdapter.h"
 #include "ClickableLabel.h"
+#include "FocusPeaking.h"
 #include "HistogramWidget.h"
 #include "OtherSettingsDialog.h"
 
@@ -49,6 +51,7 @@ using hqcore::LightController;
 
 namespace {
 constexpr int kHistogramAutoOffMs = 60 * 60 * 1000; // 1 hour
+constexpr int kFocusSettleMs = 500;
 // Config files live in ~/.config/c-gugusse (see core/AppPaths.h); main()
 // seeds any missing one from the installed defaults before this window opens.
 const std::string kSettingsPath = hqcore::configFile("hq-camera-settings.json");
@@ -140,7 +143,7 @@ int formatIndex(CaptureFormat f) { return f == CaptureFormat::Dng ? 0 : 1; }
 } // namespace
 
 CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
-	qRegisterMetaType<QVector<quint32>>();
+	qRegisterMetaType<std::optional<hqcore::Histogram>>();
 
 	auto *central = new QWidget(this);
 	auto *layout = new QVBoxLayout(central);
@@ -161,6 +164,10 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 	histogramToggleButton_ = new QPushButton("Histogram", central);
 	histogramToggleButton_->setCheckable(true);
 	topRow->addWidget(histogramToggleButton_);
+	peakingButton_ = new QPushButton("Peaking", central);
+	peakingButton_->setCheckable(true);
+	peakingButton_->setToolTip("Highlight sharp edges and compare live focus with the best seen.");
+	topRow->addWidget(peakingButton_);
 	hFlipButton_ = new QPushButton("H-Flip", central);
 	hFlipButton_->setCheckable(true);
 	hFlipButton_->setToolTip("Flip the preview horizontally.\n"
@@ -249,10 +256,11 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 	previewLabel_->setStyleSheet("background-color: black;");
 	layout->addWidget(previewLabel_, /*stretch=*/1);
 
+	focusIndicator_ = new FocusIndicator(central);
+	focusIndicator_->hide();
+	layout->addWidget(focusIndicator_);
+
 	histogramWidget_ = new HistogramWidget(central);
-	// Fixed height, so showing/hiding it takes exactly that much from the
-	// preview (the only stretchy widget) and never resizes the window.
-	histogramWidget_->setFixedHeight(140);
 	histogramWidget_->hide();
 	layout->addWidget(histogramWidget_);
 
@@ -305,6 +313,24 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 		&CaptureWindow::onManualCaptureFinished);
 	connect(histogramToggleButton_, &QPushButton::toggled, this,
 		&CaptureWindow::onHistogramToggled);
+	connect(histogramWidget_, &HistogramWidget::selectionToggled, this, [this](bool selecting) {
+		previewLabel_->setAreaSelectionEnabled(selecting);
+		if (selecting && camera_ && zoomed_) {
+			zoomed_ = false;
+			camera_->setZoom(std::nullopt);
+			focusIndicator_->reset();
+		}
+	});
+	connect(histogramWidget_, &HistogramWidget::fullFrameRequested, this, [this] {
+		histogramWidget_->setSelecting(false);
+		setHistogramArea(std::nullopt);
+	});
+	connect(previewLabel_, &ClickableLabel::areaSelected, this,
+		&CaptureWindow::onHistogramAreaSelected);
+	connect(peakingButton_, &QPushButton::toggled, this, [this](bool enabled) {
+		focusIndicator_->reset(kFocusSettleMs);
+		focusIndicator_->setVisible(enabled);
+	});
 	connect(lightButton_, &QPushButton::toggled, this, &CaptureWindow::onLightToggled);
 	connect(hFlipButton_, &QPushButton::toggled, this, &CaptureWindow::onHFlipToggled);
 	connect(vFlipButton_, &QPushButton::toggled, this, &CaptureWindow::onVFlipToggled);
@@ -417,6 +443,7 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 		sequenceButton_->setEnabled(false);
 		captureFormatCombo_->setEnabled(false);
 		histogramToggleButton_->setEnabled(false);
+		peakingButton_->setEnabled(false);
 		statusLabel_->setText(*error);
 		QMessageBox::critical(this, "Camera setup failed", *error);
 		return;
@@ -486,22 +513,23 @@ std::optional<QString> CaptureWindow::setUpCamera() {
 }
 
 std::optional<QString> CaptureWindow::startCameraStream(CaptureFormat format) {
+	focusIndicator_->reset(kFocusSettleMs);
+	histogramWidget_->setArea(histogramArea_);
 	std::string error;
 	const bool ok = camera_->start(
 		format,
-		[this](hqcore::PreviewFrame frame, const hqcore::Histogram *hist) {
+		[this](hqcore::PreviewFrame frame, std::optional<hqcore::Histogram> histogram) {
 			QImage image(frame.rgb.data(), frame.width, frame.height, frame.width * 3,
 				     QImage::Format_RGB888);
-			QVector<quint32> bins;
-			if (hist) {
-				bins.resize(static_cast<int>(hist->bins.size()));
-				std::copy(hist->bins.begin(), hist->bins.end(), bins.begin());
-			}
-			emit frameReady(image.copy(), frame.zoomed, std::move(bins));
+			emit frameReady(image.copy(), frame.zoomed, std::move(histogram));
 		},
 		error);
 	if (!ok)
 		return QString("Failed to start the camera: %1").arg(QString::fromStdString(error));
+	if (const auto &area = histogramArea_;
+	    area && (area->x + area->width > camera_->rawWidth() ||
+		     area->y + area->height > camera_->rawHeight()))
+		setHistogramArea(std::nullopt);
 	return std::nullopt;
 }
 
@@ -549,6 +577,7 @@ void CaptureWindow::onControlChanged() {
 	updateControlLabels();
 	if (camera_)
 		camera_->setControls(currentControls());
+	focusIndicator_->reset(kFocusSettleMs);
 }
 
 void CaptureWindow::onCaptureFormatChanged(int) {
@@ -578,6 +607,9 @@ void CaptureWindow::stopCameraForFault() {
 	// path.
 	if (camera_)
 		camera_->stop();
+	focusIndicator_->showPaused();
+	histogramWidget_->setSelecting(false);
+	histogramWidget_->setArea(histogramArea_);
 	previewLabel_->clear();
 	previewLabel_->setText(
 		"Camera stopped: sequence fault.\nAcknowledge the fault dialog to resume.");
@@ -598,25 +630,65 @@ void CaptureWindow::resumeCameraAfterFaultAcknowledged() {
 	sequenceButton_->setEnabled(filmFormat_.has_value());
 }
 
-void CaptureWindow::onFrameReady(QImage image, bool zoomed, QVector<quint32> histogram) {
+void CaptureWindow::onFrameReady(QImage image, bool zoomed,
+				 std::optional<hqcore::Histogram> histogram) {
 	// Preview-only orientation/colour toggles (see the members' comment in
 	// the header) - never touch the raw frame data, just what's drawn.
 	if (hFlip_ || vFlip_)
 		image = image.mirrored(hFlip_, vFlip_);
 	if (invertPreview_)
 		image.invertPixels();
+	QRect region;
+	if (peakingButton_->isChecked()) {
+		const bool paused = sequenceRunning_ || !focusIndicator_->isEnabled() ||
+			std::ranges::any_of(manualJogging_, [](bool jogging) { return jogging; });
+		if (paused)
+			focusIndicator_->showPaused();
+		else if (zoomed == zoomed_) {
+			region = focusRegion(image.size());
+			focusIndicator_->updateScore(applyFocusPeaking(image, region));
+		}
+	}
 
-	previewLabel_->setPixmap(QPixmap::fromImage(image).scaled(
-		previewLabel_->contentsRect().size(), Qt::KeepAspectRatio, Qt::FastTransformation));
+	QPixmap preview = QPixmap::fromImage(image).scaled(
+		previewLabel_->contentsRect().size(), Qt::KeepAspectRatio, Qt::FastTransformation);
+	if (!region.isEmpty() && !preview.isNull()) {
+		const double sx = static_cast<double>(preview.width()) / image.width();
+		const double sy = static_cast<double>(preview.height()) / image.height();
+		const QRectF box(region.x() * sx, region.y() * sy, region.width() * sx,
+				 region.height() * sy);
+		QPainter painter(&preview);
+		painter.setPen(QPen(Qt::black, 3));
+		painter.drawRect(box);
+		painter.setPen(QPen(Qt::white, 1, Qt::DashLine));
+		painter.drawRect(box);
+	}
+	if (histogramToggleButton_->isChecked() && histogramArea_ && !zoomed &&
+	    !preview.isNull() && camera_->rawWidth() > 0 && camera_->rawHeight() > 0) {
+		const auto &area = *histogramArea_;
+		const double sx = static_cast<double>(preview.width()) / camera_->rawWidth();
+		const double sy = static_cast<double>(preview.height()) / camera_->rawHeight();
+		const int x = hFlip_ ? camera_->rawWidth() - area.x - area.width : area.x;
+		const int y = vFlip_ ? camera_->rawHeight() - area.y - area.height : area.y;
+		const QRectF box(x * sx, y * sy, area.width * sx, area.height * sy);
+		QPainter painter(&preview);
+		painter.setPen(QPen(Qt::black, 4));
+		painter.drawRect(box);
+		painter.setPen(QPen(QColor(100, 222, 250), 2));
+		painter.drawRect(box);
+	}
+	previewLabel_->setPixmap(preview);
 	displayedZoomed_ = zoomed;
 	displayedHFlip_ = hFlip_;
 	displayedVFlip_ = vFlip_;
 
-	if (!histogram.isEmpty() && histogramToggleButton_->isChecked())
-		histogramWidget_->setData(histogram);
+	if (histogram && histogramToggleButton_->isChecked())
+		histogramWidget_->setData(std::move(*histogram));
 }
 
 void CaptureWindow::onHistogramToggled(bool enabled) {
+	histogramWidget_->setSelecting(false);
+	histogramWidget_->setArea(histogramArea_);
 	histogramWidget_->setVisible(enabled);
 	if (camera_)
 		camera_->setHistogramEnabled(enabled);
@@ -626,16 +698,63 @@ void CaptureWindow::onHistogramToggled(bool enabled) {
 		histogramAutoOffTimer_->stop();
 }
 
+void CaptureWindow::setHistogramArea(std::optional<hqcore::RawArea> area) {
+	histogramArea_ = area;
+	histogramWidget_->setArea(area);
+	if (camera_)
+		camera_->setHistogramArea(area);
+}
+
+QRect CaptureWindow::previewImageRect() const {
+	return QStyle::alignedRect(previewLabel_->layoutDirection(), previewLabel_->alignment(),
+				   previewLabel_->pixmap().size(), previewLabel_->contentsRect());
+}
+
+void CaptureWindow::onHistogramAreaSelected(QRect selection) {
+	if (!camera_ || displayedZoomed_)
+		return;
+	const QRect imageRect = previewImageRect();
+	selection = selection.intersected(imageRect);
+	if (selection.width() < 8 || selection.height() < 8)
+		return;
+
+	const double sx = static_cast<double>(camera_->rawWidth()) / imageRect.width();
+	const double sy = static_cast<double>(camera_->rawHeight()) / imageRect.height();
+	const int left = static_cast<int>(std::floor((selection.left() - imageRect.left()) * sx));
+	const int top = static_cast<int>(std::floor((selection.top() - imageRect.top()) * sy));
+	const int right = std::min(camera_->rawWidth(),
+		static_cast<int>(std::ceil((selection.right() + 1 - imageRect.left()) * sx)));
+	const int bottom = std::min(camera_->rawHeight(),
+		static_cast<int>(std::ceil((selection.bottom() + 1 - imageRect.top()) * sy)));
+	if (right - left < 2 || bottom - top < hqcore::kHistogramRowPeriod)
+		return;
+
+	const int x = displayedHFlip_ ? camera_->rawWidth() - right : left;
+	const int y = displayedVFlip_ ? camera_->rawHeight() - bottom : top;
+	setHistogramArea(hqcore::RawArea{x, y, right - left, bottom - top});
+	histogramWidget_->setSelecting(false);
+}
+
 void CaptureWindow::onLightToggled(bool on) {
 	if (light_)
 		light_->set(on ? LightController::Color::White : LightController::Color::Off);
+	focusIndicator_->reset(kFocusSettleMs);
 }
 
-void CaptureWindow::onHFlipToggled(bool enabled) { hFlip_ = enabled; }
+void CaptureWindow::onHFlipToggled(bool enabled) {
+	hFlip_ = enabled;
+	focusIndicator_->reset();
+}
 
-void CaptureWindow::onVFlipToggled(bool enabled) { vFlip_ = enabled; }
+void CaptureWindow::onVFlipToggled(bool enabled) {
+	vFlip_ = enabled;
+	focusIndicator_->reset();
+}
 
-void CaptureWindow::onInvertToggled(bool enabled) { invertPreview_ = enabled; }
+void CaptureWindow::onInvertToggled(bool enabled) {
+	invertPreview_ = enabled;
+	focusIndicator_->reset();
+}
 
 void CaptureWindow::onPreviewClicked(QPoint pos) {
 	if (!camera_)
@@ -644,14 +763,13 @@ void CaptureWindow::onPreviewClicked(QPoint pos) {
 	if (zoomed_) {
 		zoomed_ = false;
 		camera_->setZoom(std::nullopt);
+		focusIndicator_->reset();
 		return;
 	}
 
-	const QPixmap pix = previewLabel_->pixmap();
-	if (pix.isNull() || displayedZoomed_)
+	if (previewLabel_->pixmap().isNull() || displayedZoomed_)
 		return;
-	const QRect imageRect = QStyle::alignedRect(previewLabel_->layoutDirection(),
-		previewLabel_->alignment(), pix.size(), previewLabel_->contentsRect());
+	const QRect imageRect = previewImageRect();
 	if (!imageRect.contains(pos))
 		return;
 
@@ -663,6 +781,7 @@ void CaptureWindow::onPreviewClicked(QPoint pos) {
 	const int sensorY = static_cast<int>((y + 0.5) / imageRect.height() * camera_->rawHeight());
 	zoomed_ = true;
 	camera_->setZoom(std::make_pair(sensorX, sensorY));
+	focusIndicator_->reset();
 }
 
 void CaptureWindow::onSaveSettingsClicked() {
@@ -1029,16 +1148,17 @@ void CaptureWindow::applyExportSettings() {
 	refreshStartIndex();
 }
 
-void CaptureWindow::runMotorTest(int motorIndex, bool invert, std::function<void()> done) {
+void CaptureWindow::runMotorTest(int motorIndex, bool invert, bool calibrate,
+				 std::function<void(bool)> done) {
 	if (motorIndex < 0 || motorIndex >= static_cast<int>(motorRows_.size()) ||
 	    !motorRows_[motorIndex].motor) {
-		QMetaObject::invokeMethod(this, std::move(done), Qt::QueuedConnection);
+		done(false);
 		return;
 	}
 	if (motorTestThread_.joinable())
 		motorTestThread_.join();
 
-	motorTestThread_ = std::thread([this, motorIndex, invert, done = std::move(done)] {
+	motorTestThread_ = std::thread([this, motorIndex, invert, calibrate, done = std::move(done)] {
 		hqcore::Motor &motor = *motorRows_[motorIndex].motor;
 		const bool oldInvert = motor.config().invert;
 		const bool wasEnabled = motor.isEnabled();
@@ -1047,19 +1167,24 @@ void CaptureWindow::runMotorTest(int motorIndex, bool invert, std::function<void
 		// ../GugusseRoller's blind test move), gently ramped by
 		// advanceFixedSteps(). Always "clockwise": the operator judges
 		// the physical direction and ticks "invert" accordingly.
-		const double speed = std::min(motor.config().maxSpeed, 1000.0);
-		const double speed2 = std::min(speed, std::max(motor.config().minSpeed, speed / 5.0));
+		const double speed = calibrate ? hqcore::kCalibrationPulseRate
+						: std::min(motor.config().maxSpeed, 1000.0);
+		const double speed2 = calibrate ? speed
+			: std::min(speed, std::max(motor.config().minSpeed, speed / 5.0));
+		// advanceFixedSteps counts both edges. Each calibration pulse is a full cycle.
+		const long transitions = calibrate ? 2L * hqcore::kCalibrationPulses : 1000L;
 		std::atomic<bool> noAbort{false};
 
 		motor.setInvert(invert);
 		if (!wasEnabled)
 			motor.enable();
-		motor.advanceFixedSteps(hqcore::MotorDirection::Cw, 1000, speed2, speed, speed2, noAbort);
+		const bool ok = motor.advanceFixedSteps(hqcore::MotorDirection::Cw, transitions,
+						       speed2, speed, speed2, noAbort);
 		if (!wasEnabled)
 			motor.disable();
 		motor.setInvert(oldInvert);
 
-		QMetaObject::invokeMethod(this, done, Qt::QueuedConnection);
+		QMetaObject::invokeMethod(this, [done, ok] { done(ok); }, Qt::QueuedConnection);
 	});
 }
 
@@ -1068,6 +1193,12 @@ void CaptureWindow::onOtherSettingsClicked() {
 		return;
 
 	OtherSettingsDialog::Values initial;
+	for (auto &row : motorRows_) {
+		if (row.motor)
+			row.motor->stopJog();
+	}
+	numpadJogActive_ = {};
+	manualJogging_ = {};
 	initial.exportSettings = hqcore::ExportSettings::load(kHardwareConfigPath);
 	initial.ftp = hqcore::FtpConfig::loadForEditing(kFtpConfigPath);
 	// The direction flags shown come from the file rather than the open
@@ -1078,39 +1209,54 @@ void CaptureWindow::onOtherSettingsClicked() {
 	if (hwConfig) {
 		initial.invert = {hwConfig->feeder.invert, hwConfig->filmdrive.invert,
 				  hwConfig->pickup.invert};
+		initial.microstepping = {hwConfig->feeder.microstepping, hwConfig->filmdrive.microstepping,
+					 hwConfig->pickup.microstepping};
 		for (int i = 0; i < 3; ++i)
 			motorAvailable[i] = motorRows_[i].motor.has_value();
 	}
 
 	OtherSettingsDialog dialog(
 		initial, motorAvailable,
-		[this](int motor, bool invert, std::function<void()> done) {
-			runMotorTest(motor, invert, std::move(done));
+		[this](int motor, bool invert, bool calibrate, std::function<void(bool)> done) {
+			runMotorTest(motor, invert, calibrate, std::move(done));
 		},
 		this);
-	if (dialog.exec() != QDialog::Accepted)
+	focusIndicator_->setEnabled(false);
+	const auto result = dialog.exec();
+	focusIndicator_->setEnabled(true);
+	focusIndicator_->reset(kFocusSettleMs);
+	if (result != QDialog::Accepted)
 		return;
 
 	const auto values = dialog.values();
 	QStringList failures;
-	if (!values.ftp.save(kFtpConfigPath))
+	const bool ftpChanged = values.ftp != initial.ftp;
+	const bool exportChanged = values.exportSettings != initial.exportSettings;
+	if (ftpChanged && !values.ftp.save(kFtpConfigPath))
 		failures << QString("Could not write %1.").arg(QString::fromStdString(kFtpConfigPath));
-	if (!values.exportSettings.save(kHardwareConfigPath))
+	if (exportChanged && !values.exportSettings.save(kHardwareConfigPath))
 		failures << QString("Could not write the export mode to %1.").arg(QString::fromStdString(kHardwareConfigPath));
-	if (hwConfig && values.invert != initial.invert) {
-		if (hqcore::HardwareConfig::saveMotorInverts(kHardwareConfigPath, values.invert[0],
-							     values.invert[1], values.invert[2])) {
-			for (int i = 0; i < 3; ++i) {
-				if (motorRows_[i].motor)
-					motorRows_[i].motor->setInvert(values.invert[i]);
-			}
-		} else {
-			failures << QString("Could not write the motor directions to %1.")
+	if (hwConfig && (values.invert != initial.invert || values.microstepping != initial.microstepping)) {
+		if (!hqcore::HardwareConfig::saveMotorSettings(kHardwareConfigPath, values.invert,
+							       values.microstepping)) {
+			failures << QString("Could not write the motor settings to %1.")
 					    .arg(QString::fromStdString(kHardwareConfigPath));
+		} else if (const auto updated = hqcore::HardwareConfig::load(kHardwareConfigPath)) {
+			const std::array configs{updated->feeder, updated->filmdrive, updated->pickup};
+			for (int i = 0; i < 3; ++i) {
+				if (auto &motor = motorRows_[i].motor) {
+					motor->setInvert(configs[i].invert);
+					motor->setSpeedLimits(configs[i].minSpeed, configs[i].maxSpeed);
+				}
+			}
+			applyFilmFormat(filmFormatCombo_->currentText());
+		} else {
+			failures << "The new motor settings could not be loaded.";
 		}
 	}
 
-	applyExportSettings();
+	if (ftpChanged || exportChanged)
+		applyExportSettings();
 
 	if (!failures.isEmpty()) {
 		QMessageBox::warning(this, "Settings not fully saved", failures.join("\n"));
@@ -1202,8 +1348,7 @@ void CaptureWindow::keyReleaseEvent(QKeyEvent *event) {
 		    mapping && mapping->action != MotorKeyAction::Toggle &&
 		    numpadJogActive_[mapping->motorIndex]) {
 			numpadJogActive_[mapping->motorIndex] = false;
-			if (motorRows_[mapping->motorIndex].motor)
-				motorRows_[mapping->motorIndex].motor->stopJog();
+			stopManualJog(mapping->motorIndex);
 			return;
 		}
 	}
@@ -1235,7 +1380,17 @@ bool CaptureWindow::startManualJog(int motorIndex, hqcore::MotorDirection direct
 		direction = direction == hqcore::MotorDirection::Cw ? hqcore::MotorDirection::Ccw
 							    : hqcore::MotorDirection::Cw;
 	motor->startJog(direction);
+	manualJogging_[motorIndex] = true;
 	return true;
+}
+
+void CaptureWindow::stopManualJog(int motorIndex) {
+	if (auto &motor = motorRows_[motorIndex].motor)
+		motor->stopJog();
+	if (manualJogging_[motorIndex]) {
+		manualJogging_[motorIndex] = false;
+		focusIndicator_->reset(kFocusSettleMs);
+	}
 }
 
 void CaptureWindow::setUpMotors(QWidget *central, QVBoxLayout *layout) {
@@ -1333,15 +1488,13 @@ void CaptureWindow::setUpMotors(QWidget *central, QVBoxLayout *layout) {
 			startManualJog(i, hqcore::MotorDirection::Ccw);
 		});
 		connect(row.leftJogButton, &QPushButton::released, this, [this, i] {
-			if (motorRows_[i].motor)
-				motorRows_[i].motor->stopJog();
+			stopManualJog(i);
 		});
 		connect(row.rightJogButton, &QPushButton::pressed, this, [this, i] {
 			startManualJog(i, hqcore::MotorDirection::Cw);
 		});
 		connect(row.rightJogButton, &QPushButton::released, this, [this, i] {
-			if (motorRows_[i].motor)
-				motorRows_[i].motor->stopJog();
+			stopManualJog(i);
 		});
 		connect(row.powerButton, &QPushButton::clicked, this,
 			[this, i] { onMotorPowerClicked(i); });
@@ -1696,6 +1849,7 @@ void CaptureWindow::startSequence() {
 	for (auto &row : motorRows_)
 		row.motor->stopJog();
 	numpadJogActive_ = {};
+	manualJogging_ = {};
 
 	for (auto &row : motorRows_) {
 		row.motor->enable();
@@ -1804,6 +1958,7 @@ void CaptureWindow::onSequenceStatusChanged(QString text) {
 
 void CaptureWindow::onSequenceFinished() {
 	sequenceRunning_ = false;
+	focusIndicator_->reset(kFocusSettleMs);
 	sequenceButton_->setText("Start Sequence");
 
 	lightButton_->setEnabled(light_.has_value());
@@ -1862,9 +2017,11 @@ void CaptureWindow::onMotorPowerClicked(int index) {
 	if (row.motor->isEnabled()) {
 		row.motor->disable();
 		numpadJogActive_[index] = false;
+		manualJogging_[index] = false;
 		row.powerButton->setIcon(QIcon(kPowerOffIconPath));
 	} else {
 		row.motor->enable();
 		row.powerButton->setIcon(QIcon(kPowerOnIconPath));
 	}
+	focusIndicator_->reset(kFocusSettleMs);
 }

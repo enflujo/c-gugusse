@@ -38,9 +38,6 @@ constexpr uint64_t kControlSettleNs = 250'000'000;
 // sensor cannot reach).
 constexpr int kMaxStillFramesToWait = 12;
 
-// Histogram sub-sampling: every 16th pair of rows, all columns - see
-// accumulateRaw12Histogram().
-constexpr int kHistogramRowPeriod = 16;
 
 // Zoom view: this many raw sensor pixels, shown 1:1 (see PreviewFrame).
 constexpr int kZoomRawWidth = 960;
@@ -149,6 +146,8 @@ struct HqCamera::Impl {
 	CameraControls controls;
 	uint64_t controlsChangedNs = 0;
 	std::atomic<bool> histogramEnabled{false};
+	std::mutex histogramMutex;
+	std::optional<RawArea> histogramArea;
 
 	std::mutex zoomMutex;
 	std::optional<std::pair<int, int>> zoom;
@@ -466,11 +465,22 @@ struct HqCamera::Impl {
 			PreviewFrame frame =
 				zoomCenter ? makeZoomPreview(request, *zoomCenter) : makePreview(request);
 
-			Histogram hist;
-			bool haveHist = false;
+			std::optional<Histogram> hist;
 			if (histogramEnabled) {
 				const auto it = mapped.find(request->findBuffer(rawStream));
 				if (it != mapped.end()) {
+					hist.emplace();
+					hist->blackLevel = meta.blackLevel12.value_or(256);
+					{
+						std::lock_guard<std::mutex> lock(histogramMutex);
+						hist->area = histogramArea;
+					}
+					if (const auto &area = hist->area;
+					    area && (area->x < 0 || area->y < 0 ||
+						     area->width <= 0 || area->height <= 0 ||
+						     area->x > rawWidth - area->width ||
+						     area->y > rawHeight - area->height))
+						hist->area.reset();
 					// Bulk-copy each sampled pair of rows (contiguous in
 					// the buffer) out of the uncached mapping, then count
 					// from the copy.
@@ -479,14 +489,15 @@ struct HqCamera::Impl {
 					for (int y = 0; y + 1 < rawHeight; y += kHistogramRowPeriod) {
 						std::memcpy(scratchRaw.data(), src + static_cast<size_t>(y) * rawStride,
 							    rawStride * 2);
-						accumulateRaw12Histogram(hist, scratchRaw.data(), rawStride,
-									 rawWidth, 2, 2, rawShift);
+						accumulateRaw12HistogramRow(*hist, scratchRaw.data(), rawWidth,
+									    y, cfa, rawShift);
+						accumulateRaw12HistogramRow(*hist, scratchRaw.data() + rawStride,
+									    rawWidth, y + 1, cfa, rawShift);
 					}
-					haveHist = true;
 				}
 			}
 			if (frame.width > 0 && frame.height > 0)
-				onPreview(std::move(frame), haveHist ? &hist : nullptr);
+				onPreview(std::move(frame), std::move(hist));
 		}
 
 		// stop() clears `streaming` before stopping the camera; don't
@@ -766,6 +777,11 @@ void HqCamera::setControls(const CameraControls &requested) {
 }
 
 void HqCamera::setHistogramEnabled(bool enabled) { impl_->histogramEnabled = enabled; }
+
+void HqCamera::setHistogramArea(std::optional<RawArea> area) {
+	std::lock_guard<std::mutex> lock(impl_->histogramMutex);
+	impl_->histogramArea = area;
+}
 
 void HqCamera::setZoom(std::optional<std::pair<int, int>> sensorCenter) {
 	std::lock_guard<std::mutex> lock(impl_->zoomMutex);

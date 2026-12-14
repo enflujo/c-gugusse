@@ -8,7 +8,7 @@ EnFlujo's edition of [c-gugusse](https://github.com/meantux/c-gugusse), with its
 ## Features
 
 - Live colour preview, with a click-to-zoom 1:1 raw view for checking focus
-- Histogram of the sensor's **raw 12-bit values** (0-4095, clipping in red)
+- RGB histogram of the sensor's **raw 12-bit values**, with area selection and highlight clipping per channel
 - Single exposure setting, red/blue white-balance gains (no auto-exposure,
   no auto-white-balance), brightness / contrast / saturation
 - Save as **DNG** (12-bit raw) or **JPG** (ISP-processed) - dropdown
@@ -89,6 +89,72 @@ Captured frames are written to `/dev/shm/<NNNNN>.dng|jpg`, then moved to
 `/dev/shm/complete/`, from where they are either uploaded over FTP to
 `<ftp path>/<project>/` or moved to `<localFilePath>/<project>/`, and removed
 from `/dev/shm/complete/` once safely there.
+
+## RAW histogram
+
+Open **Histogram** to see the red, green and blue distributions, with shadows
+on the left and highlights on the right. The dashed line marks the sensor's
+black level. The **Clipped** column shows the percentage of sampled values
+that reached the sensor's white level in each channel.
+
+Choose **Select area** and drag a box over the film in the preview. The blue
+outline marks the area measured by the RGB graphs and percentages. The header
+also names any clipped channels in the full frame. Use **Full frame** to
+measure the entire image again. The selection stays in sensor coordinates
+when you flip or zoom the preview.
+
+## Focus peaking
+
+Select **Peaking** to highlight sharp edges in green and compare focus inside
+the dashed box. Click fine detail on the film to center the zoom there.
+With the film stopped and the lighting fixed, turn the focus ring slowly
+through the point where the reading peaks and starts falling. Turn it back
+until the live reading is as close as possible to **Best**.
+
+The bar shows the current reading as a percentage of the best seen for the
+same area. It can reach 100% while the reading is still rising. **Reset best**
+starts a new comparison. The reference also resets when the film moves, the
+zoom changes, or camera or lighting controls change. The indicators are only
+shown in the preview.
+
+## Microstepping check
+
+Open **Other settings** and select **Calibrate** next to the motor. Mark the
+shaft of the 1.8° motor, select **Start test**, then choose how far the mark
+turned. With the TMC2208 in STEP/DIR mode, one full turn indicates 1/8 and
+half a turn indicates 1/16. Two and four turns indicate 1/4 and 1/2. A quarter
+turn is outside the supported hardware settings for this test.
+
+Select **Use result**, then **Save**. If no calibration reference was already
+saved, the first measurement becomes the reference for the stored profile.
+Later measurements scale the profile's step counts, rates and speed limits
+relative to that reference.
+
+### Optional command-line check
+
+On the Pi, close both capture applications and remove film and reel load. Mark
+the motor shaft before starting. With the Python bindings for libgpiod 2.x
+installed, send 800 rising STEP edges to one motor:
+
+```bash
+/usr/bin/python3 tools/calibrar_microstepping.py mover \
+    --config ~/.config/c-gugusse/hardwarecfg.json --motor pickup
+```
+
+For Gugusse Roller, use its `hardwarecfg.json` as `--config`. Measure the total
+angle, including any full turns. For example, 90 degrees with an 800-pulse
+test on a 1.8-degree motor gives 1/16 microstepping:
+
+```bash
+/usr/bin/python3 tools/calibrar_microstepping.py calcular \
+    --pulsos 800 --angulo 90 --referencia 8
+```
+
+Use `--paso-motor` for a different full-step angle and `--relacion` for the
+number of motor revolutions per revolution of the observed shaft. Set
+`--referencia` to the microstepping used to tune the existing profile. The
+factor applies to step distances and rates in that profile. Keep timing values
+and validate one frame advance on a test strip before saving any changes.
 
 ## Other settings
 
