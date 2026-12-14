@@ -1,3 +1,9 @@
+c-gugusse (1:0.0.1) trixie; urgency=medium
+
+  * Automatizar el versionado de Gugusse EnFlujo
+
+ -- github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>  Mon, 14 Dec 2026 14:55:33 +0000
+
 c-gugusse (1:0.0.0) UNRELEASED; urgency=medium
 
   * Start the independent EnFlujo version series.
