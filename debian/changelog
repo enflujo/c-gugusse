@@ -1,3 +1,9 @@
+c-gugusse (1:0.0.3) trixie; urgency=medium
+
+  * Cargar el icono EnFlujo directamente en la ventana
+
+ -- github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>  Mon, 14 Dec 2026 15:41:41 +0000
+
 c-gugusse (1:0.0.2) trixie; urgency=medium
 
   * Distinguir Gugusse EnFlujo con el icono modular 29
