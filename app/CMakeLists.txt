@@ -82,3 +82,5 @@ install(DIRECTORY ${REPO_ROOT}/assets/ DESTINATION ${CMAKE_INSTALL_DATADIR}/c-gu
 install(DIRECTORY ${REPO_ROOT}/defaults/ DESTINATION ${CMAKE_INSTALL_DATADIR}/c-gugusse/defaults)
 install(FILES ${REPO_ROOT}/packaging/c-gugusse.desktop
 	DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES ${REPO_ROOT}/packaging/c-gugusse-enflujo.svg
+	DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

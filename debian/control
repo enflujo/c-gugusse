@@ -22,6 +22,7 @@ Architecture: arm64
 Depends:
  libcamera-ipa,
  libxcb-cursor0,
+ qt6-svg-plugins,
  qt6-wayland,
  ${misc:Depends},
  ${shlibs:Depends},

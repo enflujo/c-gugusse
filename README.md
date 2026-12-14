@@ -40,6 +40,7 @@ Open the file with the graphical package installer on Raspberry Pi OS Desktop
 (or the first user, uid 1000) to the `gpio` and `video` groups - log out and
 back in once. Other users: `sudo adduser <user> gpio && sudo adduser <user> video`.
 Start it from the menu (*Graphics > Gugusse EnFlujo*) or run `c-gugusse`.
+The menu entry uses [EnFlujo's logo variant 29](https://github.com/enflujo/enflujo-sensual/blob/main/logo-versiones-modulares/SVG/29.svg).
 The Debian package keeps the `c-gugusse` identifier and uses an epoch of `1`
 so that EnFlujo's own `0.x` releases can upgrade the earlier `1.0.3` test packages
 while keeping the user's settings.
@@ -65,7 +66,7 @@ Install the build/runtime dependencies (see `libraries.list`):
 
     cmake -S app -B app/build -DCMAKE_BUILD_TYPE=Release
     cmake --build app/build -j4
-    ./app/build/c-gugusse
+    ./app/build/c-gugusse --local-build
 
 Run from the build tree, the app uses the repo's `assets/` and `defaults/`;
 installed, it uses `/usr/share/c-gugusse/` (override with `C_GUGUSSE_DATA_DIR`).

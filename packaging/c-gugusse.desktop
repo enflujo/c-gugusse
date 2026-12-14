@@ -3,6 +3,6 @@ Type=Application
 Name=Gugusse EnFlujo
 Comment=Capture software for a Raspberry Pi HQ camera film scanner
 Exec=c-gugusse
-Icon=camera-photo
+Icon=c-gugusse-enflujo
 Terminal=false
 Categories=Graphics;Photography;

@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QIcon>
 #include <QMessageBox>
 #include <QScreen>
 #include <QString>
@@ -8,7 +9,10 @@
 
 int main(int argc, char *argv[]) {
 	QApplication app(argc, argv);
-	app.setApplicationDisplayName("Gugusse EnFlujo");
+	const bool localBuild = app.arguments().contains(QStringLiteral("--local-build"));
+	app.setApplicationDisplayName(localBuild ? "Gugusse (compilación local)" : "Gugusse EnFlujo");
+	app.setDesktopFileName(localBuild ? "gugusse-local" : "c-gugusse");
+	app.setWindowIcon(QIcon::fromTheme(localBuild ? "camera-photo" : "c-gugusse-enflujo"));
 	app.setApplicationVersion(C_GUGUSSE_VERSION);
 
 	// First run (or a deleted file): create any missing config file in
