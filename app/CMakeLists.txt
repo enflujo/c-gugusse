@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
-project(c-gugusse VERSION 0.1.0 LANGUAGES CXX)
+# The Debian changelog is also the version source for development builds.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../debian/changelog" PACKAGE_HEADER LIMIT_COUNT 1)
+if(NOT PACKAGE_HEADER MATCHES "^c-gugusse \\(1:([0-9]+\\.[0-9]+\\.[0-9]+)\\)")
+	message(FATAL_ERROR "Invalid EnFlujo version in debian/changelog")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+	"${CMAKE_CURRENT_SOURCE_DIR}/../debian/changelog")
+project(c-gugusse VERSION "${CMAKE_MATCH_1}" LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -66,6 +73,7 @@ add_executable(c-gugusse
 	src/OtherSettingsDialog.cpp
 )
 target_link_libraries(c-gugusse PRIVATE hqcore Qt6::Widgets)
+target_compile_definitions(c-gugusse PRIVATE C_GUGUSSE_VERSION="${PROJECT_VERSION}")
 
 # --- Install (used by the Debian package; the source tree holds the data) ---
 set(REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)

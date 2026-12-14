@@ -1,0 +1,116 @@
+name: Publicar versión EnFlujo
+
+on:
+  workflow_dispatch:
+    inputs:
+      canal:
+        description: Canal de publicación
+        type: choice
+        options: [prueba, normal]
+        default: prueba
+      incremento:
+        description: Incremento de versión
+        type: choice
+        options: [patch, minor, major, auto]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publicar-enflujo-main
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Registrar versión y cambios
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      revision: ${{ steps.version.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Calcular la versión y crear el commit y el tag
+        id: version
+        env:
+          INCREMENTO: ${{ inputs.incremento }}
+        run: python3 tools/publicar_version.py
+
+  build:
+    name: Construir el paquete de la versión
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    uses: ./.github/workflows/deb.yml
+    with:
+      revision: ${{ needs.version.outputs.revision }}
+
+  release:
+    name: Publicar el .deb verificado
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.version.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: c-gugusse-enflujo-deb
+          path: dist
+      - name: Cargar, verificar y publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          REVISION: ${{ needs.version.outputs.revision }}
+          VERSION: ${{ needs.version.outputs.version }}
+          DEB_ASSET: ${{ needs.build.outputs.asset }}
+          RELEASE_CHANNEL: ${{ inputs.canal }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$REVISION" ]]
+          [[ "$(dpkg-parsechangelog -S Version)" == "1:$VERSION" ]]
+          cd dist
+          sha256sum --check SHA256SUMS.txt
+          [[ "$DEB_ASSET" == "c-gugusse-enflujo_${VERSION}_arm64.deb" && -s "$DEB_ASSET" ]]
+
+          if existing=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$existing" == false ]]; then
+              echo "$TAG ya está publicada."
+              exit 0
+            fi
+          else
+            {
+              printf '[Descargar Gugusse EnFlujo para Raspberry Pi OS de 64 bits](%s/%s/releases/download/%s/%s)\n\n' \
+                "$GITHUB_SERVER_URL" "$GH_REPO" "$TAG" "$DEB_ASSET"
+              printf '## Cambios\n\n'
+              dpkg-parsechangelog -l ../debian/changelog -S Changes | sed -n 's/^  \* /- /p'
+            } > notas.md
+            gh release create "$TAG" --verify-tag --draft --title "Gugusse EnFlujo $VERSION" --notes-file notas.md
+          fi
+
+          gh release upload "$TAG" "$DEB_ASSET" SHA256SUMS.txt --clobber
+          download_dir=$(mktemp -d)
+          gh release download "$TAG" --pattern "$DEB_ASSET" --pattern SHA256SUMS.txt --dir "$download_dir"
+          cmp SHA256SUMS.txt "$download_dir/SHA256SUMS.txt"
+          (cd "$download_dir" && sha256sum --check SHA256SUMS.txt)
+
+          if [[ "$RELEASE_CHANNEL" == prueba ]]; then
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          else
+            latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+              --json isLatest,tagName --jq '.[] | select(.isLatest) | .tagName')
+            if [[ "$latest" == enflujo-v* ]] && dpkg --compare-versions "${latest#enflujo-v}" gt "$VERSION"; then
+              echo "::error::Ya hay una versión estable posterior ($latest)."
+              exit 1
+            fi
+            gh release edit "$TAG" --draft=false --prerelease=false --latest
+          fi

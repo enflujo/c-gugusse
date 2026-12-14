@@ -1,7 +1,7 @@
 Source: c-gugusse
 Section: graphics
 Priority: optional
-Maintainer: c-gugusse packager <deniscarl@gmail.com>
+Maintainer: EnFlujo <74791236+enflujo@users.noreply.github.com>
 Build-Depends:
  cmake (>= 3.16),
  debhelper-compat (= 13),
@@ -27,7 +27,7 @@ Depends:
  ${shlibs:Depends},
 Recommends:
  rpicam-apps,
-Description: film scanner capture software for the Raspberry Pi HQ camera
+Description: EnFlujo edition of the Gugusse film scanner for Raspberry Pi
  Capture software for a film scanner built around a Raspberry Pi and the
  Raspberry Pi HQ camera (Sony IMX477), driven through libcamera.
  .

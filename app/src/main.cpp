@@ -8,6 +8,8 @@
 
 int main(int argc, char *argv[]) {
 	QApplication app(argc, argv);
+	app.setApplicationDisplayName("Gugusse EnFlujo");
+	app.setApplicationVersion(C_GUGUSSE_VERSION);
 
 	// First run (or a deleted file): create any missing config file in
 	// ~/.config/c-gugusse from the installed defaults.
@@ -19,6 +21,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	CaptureWindow window;
+	window.setWindowTitle(QStringLiteral("%1 %2").arg(app.applicationDisplayName(), app.applicationVersion()));
 	window.resize(QSize(1200, 950).boundedTo(window.screen()->availableGeometry().size()));
 	window.show();
 

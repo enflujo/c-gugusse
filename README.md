@@ -1,9 +1,9 @@
-# Film capture software for the Gugusse Compact with the Raspberry Pi HQ camera
+# Gugusse EnFlujo
 
 [![Latest release](https://img.shields.io/github/v/release/enflujo/c-gugusse)](https://github.com/enflujo/c-gugusse/releases/latest)
 **[Download the latest stable .deb](https://github.com/enflujo/c-gugusse/releases/latest)** · [All releases, including test builds](https://github.com/enflujo/c-gugusse/releases)
 
-Capture software for the Gugusse Compact, a film scanner built around a Raspberry Pi and the **Raspberry Pi HQ camera** (Sony IMX477), driven through libcamera. Runs on a Raspberry Pi 4B (Raspberry Pi OS / Debian 13, 64-bit); the film is lit with white LEDs. Find the STL files and the instructions to build your own Gugusse Compact at [deniscarl.com](http://www.deniscarl.com) for free and without any subscriptions.
+EnFlujo's edition of [c-gugusse](https://github.com/meantux/c-gugusse), with its own release numbers and downloads. The software captures film on the Gugusse Compact using a Raspberry Pi and the **Raspberry Pi HQ camera** (Sony IMX477) through libcamera. It runs on Raspberry Pi OS / Debian 13, 64-bit. The STL files and assembly instructions are available at [deniscarl.com](http://www.deniscarl.com).
 
 ## Features
 
@@ -29,17 +29,20 @@ again.
 
 ## Install (Debian package)
 
-Download `c-gugusse_<version>_arm64.deb` from the
+Download `c-gugusse-enflujo_<version>_arm64.deb` from the
 [Releases page](https://github.com/enflujo/c-gugusse/releases) under *Assets*.
 Open the file with the graphical package installer on Raspberry Pi OS Desktop
 (Debian 13 trixie, 64-bit). From a terminal, the equivalent command is:
 
-    sudo apt install ./c-gugusse_<version>_arm64.deb
+    sudo apt install ./c-gugusse-enflujo_<version>_arm64.deb
 
 `apt` pulls in all dependencies. The package adds the user who ran `sudo`
 (or the first user, uid 1000) to the `gpio` and `video` groups - log out and
 back in once. Other users: `sudo adduser <user> gpio && sudo adduser <user> video`.
-Start it from the menu (*Graphics > Gugusse film scanner*) or run `c-gugusse`.
+Start it from the menu (*Graphics > Gugusse EnFlujo*) or run `c-gugusse`.
+The Debian package keeps the `c-gugusse` identifier and uses an epoch of `1`
+so that EnFlujo's own `0.x` releases can upgrade the earlier `1.0.3` test packages
+while keeping the user's settings.
 
 To build the package yourself, on the Pi: `./build-deb.sh` (result in `..`).
 
@@ -47,10 +50,11 @@ To build the package yourself, on the Pi: `./build-deb.sh` (result in `..`).
 
 1. Enable workflows if GitHub prompts you on the repository's [Actions tab](https://github.com/enflujo/c-gugusse/actions).
 2. Push to `main`. **Paquete Raspberry Pi** builds a `.deb` you can download from **Artifacts** on the run page.
-3. To publish, open **Actions → Paquete Raspberry Pi → Run workflow**, select `main` and enter an unused version without `v`. Choose **prueba** for a pre-release or **normal** to mark the release as **Latest**. Use `X.Y.Z` for either channel or `X.Y.Z-rcN` for a test release. A candidate such as `1.0.3-rc1` installs as Debian version `1.0.3~rc1`, below the final `1.0.3`.
-4. After the run succeeds, open [Releases](https://github.com/enflujo/c-gugusse/releases) and download the `arm64.deb` and `SHA256SUMS.txt` under **Assets**. The workflow downloads both from the draft and checks the checksum before publishing it.
+3. Open **Actions → Publicar versión EnFlujo → Run workflow** on `main`. Choose **patch**, **minor** or **major** and pick **prueba** for a pre-release or **normal** for **Latest**. With **auto**, the last commit can specify `[patch]`, `[minor]`, `[major]` or `[skip release]`. Without a marker it uses **patch**.
+4. Actions calculates the next EnFlujo version, commits `debian/changelog` and creates an `enflujo-vX.Y.Z` tag on that commit. It builds from that revision and checks the `.deb` downloaded from the draft before publishing it. Both channels use the same version series.
+5. Download the `.deb` and `SHA256SUMS.txt` under **Assets** on [Releases](https://github.com/enflujo/c-gugusse/releases). Pull `main` before starting more work so your checkout includes the changelog commit.
 
-The workflow uses the entered version for the package and tag. If uploading or verifying the draft fails, use **Re-run failed jobs** on the same run to retry. If the release is already public, publish corrections under a new version.
+Use **Re-run failed jobs** to retry the same version. If the fix requires a code change, push it and start a new publication. The release record and its tag stay tied to the source revision used for the download.
 
 ## Build from source (development)
 
