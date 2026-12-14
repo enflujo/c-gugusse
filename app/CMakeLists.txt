@@ -77,6 +77,10 @@ target_compile_definitions(c-gugusse PRIVATE C_GUGUSSE_VERSION="${PROJECT_VERSIO
 
 # --- Install (used by the Debian package; the source tree holds the data) ---
 set(REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
+qt_add_resources(c-gugusse "desktop_icon"
+	PREFIX "/icons"
+	BASE "${REPO_ROOT}/packaging"
+	FILES "${REPO_ROOT}/packaging/c-gugusse-enflujo.svg")
 install(TARGETS c-gugusse RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY ${REPO_ROOT}/assets/ DESTINATION ${CMAKE_INSTALL_DATADIR}/c-gugusse/assets)
 install(DIRECTORY ${REPO_ROOT}/defaults/ DESTINATION ${CMAKE_INSTALL_DATADIR}/c-gugusse/defaults)

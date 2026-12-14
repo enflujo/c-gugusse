@@ -12,7 +12,7 @@ int main(int argc, char *argv[]) {
 	const bool localBuild = app.arguments().contains(QStringLiteral("--local-build"));
 	app.setApplicationDisplayName(localBuild ? "Gugusse (compilación local)" : "Gugusse EnFlujo");
 	app.setDesktopFileName(localBuild ? "gugusse-local" : "c-gugusse");
-	app.setWindowIcon(QIcon::fromTheme(localBuild ? "camera-photo" : "c-gugusse-enflujo"));
+	app.setWindowIcon(localBuild ? QIcon::fromTheme("camera-photo") : QIcon(":/icons/c-gugusse-enflujo.svg"));
 	app.setApplicationVersion(C_GUGUSSE_VERSION);
 
 	// First run (or a deleted file): create any missing config file in
