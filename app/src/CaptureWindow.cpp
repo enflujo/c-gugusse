@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDebug>
+#include <QDoubleSpinBox>
 #include <QFont>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -13,9 +14,11 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QStatusBar>
 #include <QStringList>
@@ -52,6 +55,7 @@ using hqcore::LightController;
 namespace {
 constexpr int kHistogramAutoOffMs = 60 * 60 * 1000; // 1 hour
 constexpr int kFocusSettleMs = 500;
+constexpr auto kExposureMeasureSettle = std::chrono::milliseconds(500);
 // Config files live in ~/.config/c-gugusse (see core/AppPaths.h); main()
 // seeds any missing one from the installed defaults before this window opens.
 const std::string kSettingsPath = hqcore::configFile("hq-camera-settings.json");
@@ -221,29 +225,80 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 	projectRow->addWidget(otherSettingsButton_);
 	layout->addLayout(projectRow);
 
-	// Camera controls, two per row: slider integer position / scale =
-	// control value. Columns: name, slider, value | gap | name, slider, value.
-	auto *controlsGrid = new QGridLayout();
-	auto addControl = [&](ControlSlider &control, const char *name, double scale, int row,
-			      int firstColumn) {
-		control.slider = new QSlider(Qt::Horizontal, central);
-		control.label = new QLabel("--", central);
-		control.label->setMinimumWidth(firstColumn == 0 ? 130 : 50);
-		control.scale = scale;
-		controlsGrid->addWidget(new QLabel(name, central), row, firstColumn);
-		controlsGrid->addWidget(control.slider, row, firstColumn + 1);
-		controlsGrid->addWidget(control.label, row, firstColumn + 2);
+	auto addControl = [](QGridLayout *grid, ControlSlider &control, const char *name,
+			     const char *hint, int row, int firstColumn, QWidget *parent) {
+		control.slider = new QSlider(Qt::Horizontal, parent);
+		control.slider->setAccessibleName(name);
+		control.slider->setToolTip(hint);
+		control.label = new QLabel("--", parent);
+		control.label->setMinimumWidth(48);
+		control.scale = 100.0;
+		auto *label = new QLabel(name, parent);
+		label->setToolTip(hint);
+		grid->addWidget(label, row, firstColumn);
+		grid->addWidget(control.slider, row, firstColumn + 1);
+		grid->addWidget(control.label, row, firstColumn + 2);
 	};
-	addControl(exposureControl_, "Exposure:", 1.0, 0, 0);
-	addControl(brightnessControl_, "Brightness:", 100.0, 0, 4);
-	addControl(contrastControl_, "Contrast:", 100.0, 1, 0);
-	addControl(saturationControl_, "Saturation:", 100.0, 1, 4);
-	addControl(redGainControl_, "Red gain:", 100.0, 2, 0);
-	addControl(blueGainControl_, "Blue gain:", 100.0, 2, 4);
+	auto *controlsGrid = new QGridLayout();
+	auto *exposureLabel = new QLabel("Exposure", central);
+	exposureSlider_ = new QSlider(Qt::Horizontal, central);
+	exposureSlider_->setAccessibleName("Exposure");
+	exposureSlider_->setSingleStep(100);
+	exposureSlider_->setPageStep(1000);
+	exposureMs_ = new QDoubleSpinBox(central);
+	exposureMs_->setAccessibleName("Exposure in milliseconds");
+	exposureMs_->setDecimals(3);
+	exposureMs_->setSuffix(" ms");
+	exposureMs_->setSingleStep(0.1);
+	exposureMs_->setKeyboardTracking(false);
+	exposureMs_->setToolTip("Requested sensor exposure. The RAW histogram shows where "
+				"the sensor clips in the selected area.");
+	actualExposureLabel_ = new QLabel("Actual —", central);
+	actualExposureLabel_->setMinimumWidth(
+		actualExposureLabel_->fontMetrics().horizontalAdvance("Actual 100.000 ms"));
+	actualExposureLabel_->setToolTip("Exposure reported by the sensor for the live frame.");
+	whiteBalanceButton_ = new QPushButton("Set white balance…", central);
+	whiteBalanceButton_->setAutoDefault(false);
+	whiteBalanceButton_->setToolTip("Measure a neutral reference under the scanner's white light.");
+	auto *advancedButton = new QPushButton("Advanced", central);
+	advancedButton->setCheckable(true);
+	advancedButton->setAutoDefault(false);
+	controlsGrid->addWidget(exposureLabel, 0, 0);
+	controlsGrid->addWidget(exposureSlider_, 0, 1);
+	controlsGrid->addWidget(exposureMs_, 0, 2);
+	controlsGrid->addWidget(actualExposureLabel_, 0, 3);
+	controlsGrid->addWidget(whiteBalanceButton_, 0, 4);
+	controlsGrid->addWidget(advancedButton, 0, 5);
 	controlsGrid->setColumnStretch(1, 1);
-	controlsGrid->setColumnStretch(5, 1);
-	controlsGrid->setColumnMinimumWidth(3, 24); // gap between the two halves
 	layout->addLayout(controlsGrid);
+
+	auto *advancedControls = new QWidget(central);
+	auto *advancedGrid = new QGridLayout(advancedControls);
+	advancedGrid->setContentsMargins(0, 0, 0, 0);
+	advancedGrid->addWidget(new QLabel("Manual white balance", advancedControls), 0, 0, 1, 7);
+	addControl(advancedGrid, redGainControl_, "Red gain",
+		   "Red multiplier for the preview and JPEG, also saved as DNG white balance.",
+		   1, 0, advancedControls);
+	addControl(advancedGrid, blueGainControl_, "Blue gain",
+		   "Blue multiplier for the preview and JPEG, also saved as DNG white balance.",
+		   1, 4, advancedControls);
+	advancedGrid->addWidget(new QLabel("Normal preview and JPEG", advancedControls), 2, 0, 1, 7);
+	addControl(advancedGrid, brightnessControl_, "Brightness",
+		   "Tonal offset for the normal preview and JPEG. Neutral is 0.00.",
+		   3, 0, advancedControls);
+	addControl(advancedGrid, contrastControl_, "Contrast",
+		   "Tonal contrast for the normal preview and JPEG. Neutral is 1.00.",
+		   3, 4, advancedControls);
+	addControl(advancedGrid, saturationControl_, "Saturation",
+		   "Color intensity for the normal preview and JPEG. Neutral is 1.00.",
+		   4, 0, advancedControls);
+	advancedGrid->setColumnStretch(1, 1);
+	advancedGrid->setColumnStretch(5, 1);
+	advancedGrid->setColumnMinimumWidth(3, 16);
+	advancedControls->hide();
+	layout->addWidget(advancedControls);
+	connect(advancedButton, &QPushButton::toggled, advancedControls, &QWidget::setVisible);
+	connect(whiteBalanceButton_, &QPushButton::clicked, this, &CaptureWindow::selectWhiteReference);
 
 	previewLabel_ = new ClickableLabel(central);
 	previewLabel_->setAlignment(Qt::AlignCenter);
@@ -302,8 +357,12 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 	histogramAutoOffTimer_->setInterval(kHistogramAutoOffMs);
 
 	connect(this, &CaptureWindow::frameReady, this, &CaptureWindow::onFrameReady);
+	connect(exposureSlider_, &QSlider::valueChanged, this, &CaptureWindow::onControlChanged);
+	connect(exposureMs_, &QDoubleSpinBox::valueChanged, this, [this](double ms) {
+		exposureSlider_->setValue(static_cast<int>(std::lround(ms * 1000.0)));
+	});
 	for (const ControlSlider *c :
-	     {&exposureControl_, &redGainControl_, &blueGainControl_, &brightnessControl_,
+	     {&redGainControl_, &blueGainControl_, &brightnessControl_,
 	      &contrastControl_, &saturationControl_}) {
 		connect(c->slider, &QSlider::valueChanged, this, &CaptureWindow::onControlChanged);
 	}
@@ -315,6 +374,12 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 		&CaptureWindow::onHistogramToggled);
 	connect(histogramWidget_, &HistogramWidget::selectionToggled, this, [this](bool selecting) {
 		previewLabel_->setAreaSelectionEnabled(selecting);
+		if (!selecting) {
+			selectingWhiteReference_ = false;
+			if (exposureSelection_ && !exposureMeasurement_)
+				statusBar()->clearMessage();
+			exposureSelection_.reset();
+		}
 		if (selecting && camera_ && zoomed_) {
 			zoomed_ = false;
 			camera_->setZoom(std::nullopt);
@@ -325,6 +390,8 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 		histogramWidget_->setSelecting(false);
 		setHistogramArea(std::nullopt);
 	});
+	connect(histogramWidget_, &HistogramWidget::exposureRecommendationRequested, this,
+		&CaptureWindow::requestExposureRecommendation);
 	connect(previewLabel_, &ClickableLabel::areaSelected, this,
 		&CaptureWindow::onHistogramAreaSelected);
 	connect(peakingButton_, &QPushButton::toggled, this, [this](bool enabled) {
@@ -434,14 +501,17 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 	sensorPollTimer_->start();
 
 	if (auto error = setUpCamera()) {
+		exposureSlider_->setEnabled(false);
+		exposureMs_->setEnabled(false);
 		for (const ControlSlider *c :
-		     {&exposureControl_, &redGainControl_, &blueGainControl_, &brightnessControl_,
+		     {&redGainControl_, &blueGainControl_, &brightnessControl_,
 		      &contrastControl_, &saturationControl_}) {
 			c->slider->setEnabled(false);
 		}
 		captureFrameButton_->setEnabled(false);
 		sequenceButton_->setEnabled(false);
 		captureFormatCombo_->setEnabled(false);
+		whiteBalanceButton_->setEnabled(false);
 		histogramToggleButton_->setEnabled(false);
 		peakingButton_->setEnabled(false);
 		statusLabel_->setText(*error);
@@ -492,8 +562,14 @@ std::optional<QString> CaptureWindow::setUpCamera() {
 	};
 	// Slider ranges are the camera's own limits, trimmed to what is useful
 	// (a 0-32 gain slider would leave the 1-4 region nearly unusable).
-	setup(exposureControl_, range.exposureMinUs,
-	      std::min(range.exposureMaxUs, kMaxSliderExposureUs), settings.exposureMicroseconds);
+	const int maxExposure = std::min(range.exposureMaxUs, kMaxSliderExposureUs);
+	{
+		const QSignalBlocker sliderBlocker(exposureSlider_);
+		const QSignalBlocker spinBlocker(exposureMs_);
+		exposureSlider_->setRange(range.exposureMinUs, maxExposure);
+		exposureSlider_->setValue(settings.exposureMicroseconds);
+		exposureMs_->setRange(range.exposureMinUs / 1000.0, maxExposure / 1000.0);
+	}
 	setup(redGainControl_, std::max(range.gainMin, 0.1f), std::min(range.gainMax, 8.0f),
 	      settings.redGain);
 	setup(blueGainControl_, std::max(range.gainMin, 0.1f), std::min(range.gainMax, 8.0f),
@@ -514,6 +590,11 @@ std::optional<QString> CaptureWindow::setUpCamera() {
 
 std::optional<QString> CaptureWindow::startCameraStream(CaptureFormat format) {
 	focusIndicator_->reset(kFocusSettleMs);
+	exposureMeasurement_.reset();
+	cancelWhiteReferenceMeasurement();
+	if (selectingWhiteReference_ || exposureSelection_)
+		histogramWidget_->setSelecting(false);
+	actualExposureLabel_->setText("Actual —");
 	histogramWidget_->setArea(histogramArea_);
 	std::string error;
 	const bool ok = camera_->start(
@@ -521,7 +602,7 @@ std::optional<QString> CaptureWindow::startCameraStream(CaptureFormat format) {
 		[this](hqcore::PreviewFrame frame, std::optional<hqcore::Histogram> histogram) {
 			QImage image(frame.rgb.data(), frame.width, frame.height, frame.width * 3,
 				     QImage::Format_RGB888);
-			emit frameReady(image.copy(), frame.zoomed, std::move(histogram));
+			emit frameReady(image.copy(), frame.zoomed, frame.exposureUs, std::move(histogram));
 		},
 		error);
 	if (!ok)
@@ -535,7 +616,7 @@ std::optional<QString> CaptureWindow::startCameraStream(CaptureFormat format) {
 
 CameraControls CaptureWindow::currentControls() const {
 	CameraControls c;
-	c.exposureUs = exposureControl_.slider->value();
+	c.exposureUs = exposureSlider_->value();
 	c.redGain = static_cast<float>(redGainControl_.slider->value() / redGainControl_.scale);
 	c.blueGain = static_cast<float>(blueGainControl_.slider->value() / blueGainControl_.scale);
 	c.brightness =
@@ -564,16 +645,17 @@ CaptureFormat CaptureWindow::selectedCaptureFormat() const {
 
 void CaptureWindow::updateControlLabels() {
 	const CameraControls c = currentControls();
-	exposureControl_.label->setText(
-		QString("%1 us (%2 ms)").arg(c.exposureUs).arg(c.exposureUs / 1000.0, 0, 'f', 2));
-	redGainControl_.label->setText(QString::number(c.redGain, 'f', 2));
-	blueGainControl_.label->setText(QString::number(c.blueGain, 'f', 2));
+	const QSignalBlocker spinBlocker(exposureMs_);
+	exposureMs_->setValue(c.exposureUs / 1000.0);
+	redGainControl_.label->setText(QString::number(c.redGain, 'f', 2) + "×");
+	blueGainControl_.label->setText(QString::number(c.blueGain, 'f', 2) + "×");
 	brightnessControl_.label->setText(QString::number(c.brightness, 'f', 2));
 	contrastControl_.label->setText(QString::number(c.contrast, 'f', 2));
 	saturationControl_.label->setText(QString::number(c.saturation, 'f', 2));
 }
 
 void CaptureWindow::onControlChanged() {
+	exposureMeasurement_.reset();
 	updateControlLabels();
 	if (camera_)
 		camera_->setControls(currentControls());
@@ -594,8 +676,10 @@ void CaptureWindow::onCaptureFormatChanged(int) {
 		QMessageBox::critical(this, "Camera restart failed", *error);
 		captureFrameButton_->setEnabled(false);
 		sequenceButton_->setEnabled(false);
+		whiteBalanceButton_->setEnabled(false);
 		return;
 	}
+	whiteBalanceButton_->setEnabled(true);
 	Q_UNUSED(wasZoomed);
 	statusLabel_->setText(QString("Saving as %1.").arg(
 		kCaptureFormatNames[formatIndex(selectedCaptureFormat())]));
@@ -608,6 +692,9 @@ void CaptureWindow::stopCameraForFault() {
 	if (camera_)
 		camera_->stop();
 	focusIndicator_->showPaused();
+	exposureMeasurement_.reset();
+	cancelWhiteReferenceMeasurement();
+	actualExposureLabel_->setText("Actual —");
 	histogramWidget_->setSelecting(false);
 	histogramWidget_->setArea(histogramArea_);
 	previewLabel_->clear();
@@ -616,6 +703,7 @@ void CaptureWindow::stopCameraForFault() {
 	previewLabel_->setStyleSheet("background-color: black; color: #e74c3c;");
 	captureFrameButton_->setEnabled(false);
 	sequenceButton_->setEnabled(false);
+	whiteBalanceButton_->setEnabled(false);
 }
 
 void CaptureWindow::resumeCameraAfterFaultAcknowledged() {
@@ -628,10 +716,16 @@ void CaptureWindow::resumeCameraAfterFaultAcknowledged() {
 	}
 	captureFrameButton_->setEnabled(true);
 	sequenceButton_->setEnabled(filmFormat_.has_value());
+	whiteBalanceButton_->setEnabled(true);
 }
 
-void CaptureWindow::onFrameReady(QImage image, bool zoomed,
+void CaptureWindow::onFrameReady(QImage image, bool zoomed, int exposureUs,
 				 std::optional<hqcore::Histogram> histogram) {
+	if (exposureUs > 0)
+		actualExposureLabel_->setText(QString("Actual %1 ms").arg(
+			QLocale().toString(exposureUs / 1000.0, 'f', 3)));
+	else
+		actualExposureLabel_->setText("Actual —");
 	// Preview-only orientation/colour toggles (see the members' comment in
 	// the header) - never touch the raw frame data, just what's drawn.
 	if (hFlip_ || vFlip_)
@@ -682,11 +776,19 @@ void CaptureWindow::onFrameReady(QImage image, bool zoomed,
 	displayedHFlip_ = hFlip_;
 	displayedVFlip_ = vFlip_;
 
-	if (histogram && histogramToggleButton_->isChecked())
+	if (histogram && histogramToggleButton_->isChecked()) {
+		if (whiteReferenceArea_ && histogram->area == whiteReferenceArea_)
+			showWhiteBalanceRecommendation(*histogram);
+		if (exposureMeasurement_ && histogram->area == histogramArea_ && exposureUs > 0 &&
+		    std::chrono::steady_clock::now() >= exposureSampleAfter_)
+			showExposureRecommendation(*histogram, exposureUs);
 		histogramWidget_->setData(std::move(*histogram));
+	}
 }
 
 void CaptureWindow::onHistogramToggled(bool enabled) {
+	exposureMeasurement_.reset();
+	cancelWhiteReferenceMeasurement();
 	histogramWidget_->setSelecting(false);
 	histogramWidget_->setArea(histogramArea_);
 	histogramWidget_->setVisible(enabled);
@@ -699,6 +801,8 @@ void CaptureWindow::onHistogramToggled(bool enabled) {
 }
 
 void CaptureWindow::setHistogramArea(std::optional<hqcore::RawArea> area) {
+	exposureMeasurement_.reset();
+	whiteReferenceArea_.reset();
 	histogramArea_ = area;
 	histogramWidget_->setArea(area);
 	if (camera_)
@@ -731,13 +835,208 @@ void CaptureWindow::onHistogramAreaSelected(QRect selection) {
 
 	const int x = displayedHFlip_ ? camera_->rawWidth() - right : left;
 	const int y = displayedVFlip_ ? camera_->rawHeight() - bottom : top;
-	setHistogramArea(hqcore::RawArea{x, y, right - left, bottom - top});
+	const hqcore::RawArea area{x, y, right - left, bottom - top};
+	if (selectingWhiteReference_) {
+		measureWhiteReference(area);
+	} else {
+		setHistogramArea(area);
+		if (exposureSelection_)
+			startExposureMeasurement(*exposureSelection_);
+	}
 	histogramWidget_->setSelecting(false);
 }
 
+void CaptureWindow::requestExposureRecommendation(bool negative) {
+	if (!camera_ || !camera_->isStreaming() || sequenceRunning_ || manualCaptureRunning_ ||
+	    std::ranges::any_of(manualJogging_, [](bool jogging) { return jogging; })) {
+		statusBar()->showMessage("Stop the film before measuring exposure.", 5000);
+		return;
+	}
+	if (light_ && light_->current() != LightController::Color::White) {
+		statusBar()->showMessage("Turn on White light before measuring exposure.", 5000);
+		return;
+	}
+	cancelWhiteReferenceMeasurement();
+	exposureMeasurement_.reset();
+	histogramWidget_->setSelecting(false);
+	const auto reference = negative ? ExposureReference::NegativeBase : ExposureReference::FilmImage;
+	if (!negative && histogramArea_) {
+		startExposureMeasurement(reference);
+		return;
+	}
+	exposureSelection_ = reference;
+	histogramWidget_->setSelecting(true, negative ? "Select clear film base" : "Select the film image");
+	if (negative)
+		statusBar()->showMessage("Select developed negative without an image. Keep perforations "
+					 "and bare light outside the box.");
+	else
+		statusBar()->showMessage("Select the part of the film image you want to keep.");
+}
+
+void CaptureWindow::startExposureMeasurement(ExposureReference reference) {
+	exposureMeasurement_ = reference;
+	exposureSampleAfter_ = std::chrono::steady_clock::now() + kExposureMeasureSettle;
+	statusBar()->showMessage("Measuring RAW exposure…", 4000);
+}
+
+void CaptureWindow::showExposureRecommendation(const hqcore::Histogram &histogram, int actualUs) {
+	const auto reference = *exposureMeasurement_;
+	exposureMeasurement_.reset();
+	if (sequenceRunning_ || manualCaptureRunning_ ||
+	    (light_ && light_->current() != LightController::Color::White) ||
+	    std::ranges::any_of(manualJogging_, [](bool jogging) { return jogging; }))
+		return;
+
+	const auto result = hqcore::recommendExposure(histogram, actualUs,
+		exposureSlider_->minimum(), exposureSlider_->maximum());
+	using Status = hqcore::ExposureSuggestionStatus;
+	if (result.status == Status::NoData || result.status == Status::LowSignal) {
+		statusBar()->showMessage(result.status == Status::NoData ?
+			"Select a larger area and measure again." :
+			"The RAW signal is too low. Raise exposure or choose a brighter reference.", 7000);
+		return;
+	}
+	const bool clipped = result.status == Status::Clipped;
+	if (clipped && result.exposureUs >= actualUs) {
+		statusBar()->showMessage("The selected area clips at the shortest exposure.", 7000);
+		return;
+	}
+	const QString time = QLocale().toString(result.exposureUs / 1000.0, 'f', 3);
+	const QString sample = reference == ExposureReference::NegativeBase ?
+		"the negative base" : "the film image";
+	QString message = clipped ?
+		QString("RAW clips in %1. Try %2 ms, then measure again.").arg(sample, time) :
+		QString("Suggested exposure for %1 is %2 ms. Check the RAW histogram "
+			"on a representative frame before scanning.").arg(sample, time);
+	if (!clipped && result.exposureUs == exposureSlider_->maximum())
+		message += "\n\nThis is the longest exposure available.";
+	else if (!clipped && result.exposureUs == exposureSlider_->minimum())
+		message += "\n\nThis is the shortest exposure available.";
+	auto *dialog = new QMessageBox(QMessageBox::Information, "Exposure recommendation",
+		message, QMessageBox::Cancel, this);
+	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	const auto *useButton = dialog->addButton(clipped ? "Try exposure" : "Use exposure",
+						 QMessageBox::AcceptRole);
+	connect(dialog, &QMessageBox::buttonClicked, this,
+		[this, useButton, exposureUs = result.exposureUs](QAbstractButton *button) {
+			if (button == useButton && !sequenceRunning_ && !manualCaptureRunning_)
+				exposureSlider_->setValue(exposureUs);
+		});
+	dialog->open();
+}
+
+void CaptureWindow::selectWhiteReference() {
+	if (!camera_ || !camera_->isStreaming() || sequenceRunning_ || manualCaptureRunning_)
+		return;
+	if (light_ && light_->current() != LightController::Color::White) {
+		statusBar()->showMessage("Turn on White light before setting white balance.", 6000);
+		return;
+	}
+	cancelWhiteReferenceMeasurement();
+	exposureMeasurement_.reset();
+	if (selectingWhiteReference_ || exposureSelection_)
+		histogramWidget_->setSelecting(false);
+	QMessageBox reference(QMessageBox::Information, "Set white balance",
+		"With the gate empty, measure the light at the center automatically. "
+		"With film in the gate, select a patch of bare backlight or a neutral "
+		"transmission target. Keep film and its orange base outside the sample.",
+		QMessageBox::Cancel, this);
+	const auto *centerButton = reference.addButton("Measure center", QMessageBox::ActionRole);
+	const auto *selectButton = reference.addButton("Select reference area", QMessageBox::ActionRole);
+	reference.setDefaultButton(QMessageBox::Cancel);
+	reference.exec();
+	if (reference.clickedButton() != centerButton && reference.clickedButton() != selectButton)
+		return;
+
+	histogramToggleButton_->setChecked(true);
+	if (reference.clickedButton() == centerButton) {
+		histogramWidget_->setSelecting(false);
+		const int width = camera_->rawWidth() / 4;
+		const int height = camera_->rawHeight() / 4;
+		measureWhiteReference({(camera_->rawWidth() - width) / 2,
+				       (camera_->rawHeight() - height) / 2, width, height});
+		return;
+	}
+	selectingWhiteReference_ = true;
+	histogramWidget_->setSelecting(true);
+	statusBar()->showMessage("Draw a box over the neutral reference.", 8000);
+}
+
+void CaptureWindow::measureWhiteReference(hqcore::RawArea area) {
+	whiteReferenceArea_ = area;
+	camera_->setHistogramArea(area);
+	statusBar()->showMessage("Measuring the neutral reference…", 5000);
+}
+
+void CaptureWindow::cancelWhiteReferenceMeasurement() {
+	if (!whiteReferenceArea_)
+		return;
+	whiteReferenceArea_.reset();
+	camera_->setHistogramArea(histogramArea_);
+}
+
+void CaptureWindow::showWhiteBalanceRecommendation(const hqcore::Histogram &histogram) {
+	cancelWhiteReferenceMeasurement();
+	if (sequenceRunning_ || manualCaptureRunning_ ||
+	    (light_ && light_->current() != LightController::Color::White) ||
+	    std::ranges::any_of(manualJogging_, [](bool jogging) { return jogging; }))
+		return;
+
+	const auto balance = hqcore::measureWhiteReference(histogram);
+	switch (balance.status) {
+	case hqcore::WhiteReferenceStatus::TooSmall:
+		statusBar()->showMessage("Select a larger neutral area and try again.", 7000);
+		return;
+	case hqcore::WhiteReferenceStatus::Clipped:
+		statusBar()->showMessage("Reference is clipped. Lower exposure and sample it again.", 7000);
+		return;
+	case hqcore::WhiteReferenceStatus::TooDark:
+		statusBar()->showMessage("Reference is too dark. Raise exposure and sample it again.", 7000);
+		return;
+	case hqcore::WhiteReferenceStatus::Ready:
+		break;
+	}
+	const int red = static_cast<int>(std::lround(balance.redGain * redGainControl_.scale));
+	const int blue = static_cast<int>(std::lround(balance.blueGain * blueGainControl_.scale));
+	if (red < redGainControl_.slider->minimum() || red > redGainControl_.slider->maximum() ||
+	    blue < blueGainControl_.slider->minimum() || blue > blueGainControl_.slider->maximum()) {
+		statusBar()->showMessage("Reference is outside the white balance range. "
+					 "Check the target and lighting.", 7000);
+		return;
+	}
+	auto *recommendation = new QMessageBox(QMessageBox::Information, "Recommended white balance",
+		"Apply the balance measured from this reference. The same balance will be used "
+		"for the rest of the scan.", QMessageBox::Cancel, this);
+	recommendation->setAttribute(Qt::WA_DeleteOnClose);
+	recommendation->setDetailedText(QString("Red gain: %1×\nBlue gain: %2×")
+		.arg(balance.redGain, 0, 'f', 2).arg(balance.blueGain, 0, 'f', 2));
+	const auto *applyButton = recommendation->addButton("Apply balance", QMessageBox::AcceptRole);
+	recommendation->setDefaultButton(QMessageBox::Cancel);
+	connect(recommendation, &QMessageBox::buttonClicked, this,
+		[this, applyButton, red, blue](QAbstractButton *button) {
+			if (button != applyButton || sequenceRunning_ || manualCaptureRunning_)
+				return;
+			{
+				const QSignalBlocker redBlocker(redGainControl_.slider);
+				const QSignalBlocker blueBlocker(blueGainControl_.slider);
+				redGainControl_.slider->setValue(red);
+				blueGainControl_.slider->setValue(blue);
+			}
+			onControlChanged();
+			statusBar()->showMessage("White balance set. Use Save Settings to keep it.", 7000);
+		});
+	recommendation->open();
+}
+
 void CaptureWindow::onLightToggled(bool on) {
+	exposureMeasurement_.reset();
 	if (light_)
 		light_->set(on ? LightController::Color::White : LightController::Color::Off);
+	if (!on) {
+		cancelWhiteReferenceMeasurement();
+		if (selectingWhiteReference_ || exposureSelection_)
+			histogramWidget_->setSelecting(false);
+	}
 	focusIndicator_->reset(kFocusSettleMs);
 }
 
@@ -990,6 +1289,11 @@ void CaptureWindow::onCaptureFrameClicked() {
 	sequenceButton_->setEnabled(false);
 	statusLabel_->setText("Capturing...");
 	manualCaptureRunning_ = true;
+	whiteBalanceButton_->setEnabled(false);
+	exposureMeasurement_.reset();
+	cancelWhiteReferenceMeasurement();
+	if (selectingWhiteReference_ || exposureSelection_)
+		histogramWidget_->setSelecting(false);
 
 	manualCaptureThread_ = std::thread([this] {
 		// Light the film for the capture if the operator hasn't already;
@@ -1020,6 +1324,7 @@ void CaptureWindow::onManualCaptureFinished(bool ok, QString message) {
 		captureFrameButton_->setEnabled(true);
 		captureFormatCombo_->setEnabled(true);
 		sequenceButton_->setEnabled(filmFormat_.has_value());
+		whiteBalanceButton_->setEnabled(true);
 	}
 }
 
@@ -1379,6 +1684,7 @@ bool CaptureWindow::startManualJog(int motorIndex, hqcore::MotorDirection direct
 	if (motorIndex != MotorFilmdrive && selectedReelDirection() == hqcore::MotorDirection::Ccw)
 		direction = direction == hqcore::MotorDirection::Cw ? hqcore::MotorDirection::Ccw
 							    : hqcore::MotorDirection::Cw;
+	exposureMeasurement_.reset();
 	motor->startJog(direction);
 	manualJogging_[motorIndex] = true;
 	return true;
@@ -1878,6 +2184,11 @@ void CaptureWindow::startSequence() {
 	}
 
 	sequenceRunning_ = true;
+	whiteBalanceButton_->setEnabled(false);
+	exposureMeasurement_.reset();
+	cancelWhiteReferenceMeasurement();
+	if (selectingWhiteReference_ || exposureSelection_)
+		histogramWidget_->setSelecting(false);
 	sequenceButton_->setText("Stop After This Frame");
 
 	sequenceReelDirection_ = selectedReelDirection();
@@ -1958,6 +2269,7 @@ void CaptureWindow::onSequenceStatusChanged(QString text) {
 
 void CaptureWindow::onSequenceFinished() {
 	sequenceRunning_ = false;
+	whiteBalanceButton_->setEnabled(true);
 	focusIndicator_->reset(kFocusSettleMs);
 	sequenceButton_->setText("Start Sequence");
 

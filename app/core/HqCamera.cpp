@@ -464,6 +464,7 @@ struct HqCamera::Impl {
 			}
 			PreviewFrame frame =
 				zoomCenter ? makeZoomPreview(request, *zoomCenter) : makePreview(request);
+			frame.exposureUs = meta.exposureUs.value_or(0);
 
 			std::optional<Histogram> hist;
 			if (histogramEnabled) {

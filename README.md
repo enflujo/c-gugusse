@@ -90,6 +90,25 @@ Captured frames are written to `/dev/shm/<NNNNN>.dng|jpg`, then moved to
 `<ftp path>/<project>/` or moved to `<localFilePath>/<project>/`, and removed
 from `/dev/shm/complete/` once safely there.
 
+## Camera controls
+
+**Exposure** sets the sensor's integration time. Drag the slider for a quick
+adjustment or type the requested time in milliseconds. **Actual** shows the
+integration time reported by the camera for the live frame. Use the RAW
+histogram to check clipping while you adjust exposure.
+
+With the white light on, choose **Set white balance…**. Use **Measure center**
+with an empty gate to sample the backlight automatically. With film in the
+gate, use **Select reference area** and draw a box over an evenly lit patch
+of bare backlight or a neutral transmission target. Use a region with enough
+signal and no RAW clipping.
+
+**Apply balance** uses the recommended balance for the preview and JPEG and
+records it in DNG metadata. Use **Save Settings** to keep it after restarting.
+
+**Advanced** includes the manual white-balance multipliers. Brightness,
+contrast and saturation apply to the normal preview and JPEG.
+
 ## RAW histogram
 
 Open **Histogram** to see the red, green and blue distributions, with shadows
@@ -102,6 +121,18 @@ outline marks the area measured by the RGB graphs and percentages. The header
 also names any clipped channels in the full frame. Use **Full frame** to
 measure the entire image again. The selection stays in sensor coordinates
 when you flip or zoom the preview.
+
+Use **Recommend exposure → From film image** with the film stopped to
+estimate a shutter time from the selected film area. For negatives, choose
+**From clear negative base** and select a clean stretch of developed film
+with no picture on it. Keep perforations and direct light outside the box.
+This uses the base to find a capture exposure while leaving negative inversion
+and film-base color correction to the RAW developer.
+
+The recommendation uses the brightest sampled RAW channel, with 10% of the
+usable range left as headroom. If the area already clips, it offers a shorter
+trial exposure and asks you to measure again. Once verified on a representative
+frame, keep the exposure fixed for that scan.
 
 ## Focus peaking
 

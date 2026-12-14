@@ -25,6 +25,7 @@
 #include "../core/Motor.h"
 
 class QSlider;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -58,7 +59,8 @@ signals:
 	// Emitted from the camera thread's preview callback. The window lives
 	// on the GUI thread, so Qt delivers this via a queued connection.
 	// `histogram` is empty unless RAW histograms are enabled.
-	void frameReady(QImage image, bool zoomed, std::optional<hqcore::Histogram> histogram);
+	void frameReady(QImage image, bool zoomed, int exposureUs,
+			std::optional<hqcore::Histogram> histogram);
 	// Emitted from the background sequence thread (runSequenceLoop) -
 	// queued connection marshals the status text update / re-enabling
 	// of controls back onto the GUI thread.
@@ -87,10 +89,21 @@ protected:
 	// hasUnsavedSettings().
 	void closeEvent(QCloseEvent *event) override;
 
+private:
+	enum class ExposureReference { FilmImage, NegativeBase };
+
 private slots:
-	void onFrameReady(QImage image, bool zoomed, std::optional<hqcore::Histogram> histogram);
+	void onFrameReady(QImage image, bool zoomed, int exposureUs,
+			  std::optional<hqcore::Histogram> histogram);
 	void onHistogramToggled(bool enabled);
 	void onHistogramAreaSelected(QRect selection);
+	void selectWhiteReference();
+	void measureWhiteReference(hqcore::RawArea area);
+	void cancelWhiteReferenceMeasurement();
+	void showWhiteBalanceRecommendation(const hqcore::Histogram &histogram);
+	void requestExposureRecommendation(bool negative);
+	void startExposureMeasurement(ExposureReference reference);
+	void showExposureRecommendation(const hqcore::Histogram &histogram, int actualUs);
 	void setHistogramArea(std::optional<hqcore::RawArea> area);
 	QRect previewImageRect() const;
 	void onLightToggled(bool on);
@@ -143,7 +156,12 @@ private:
 		QLabel *label = nullptr;
 		double scale = 1.0; // slider integer value / scale = control value
 	};
-	ControlSlider exposureControl_;
+	QSlider *exposureSlider_ = nullptr;
+	QDoubleSpinBox *exposureMs_ = nullptr;
+	QLabel *actualExposureLabel_ = nullptr;
+	QPushButton *whiteBalanceButton_ = nullptr;
+	bool selectingWhiteReference_ = false;
+	std::optional<hqcore::RawArea> whiteReferenceArea_;
 	ControlSlider redGainControl_;
 	ControlSlider blueGainControl_;
 	ControlSlider brightnessControl_;
@@ -169,6 +187,9 @@ private:
 	HistogramWidget *histogramWidget_ = nullptr;
 	QTimer *histogramAutoOffTimer_ = nullptr;
 	std::optional<hqcore::RawArea> histogramArea_;
+	std::optional<ExposureReference> exposureSelection_;
+	std::optional<ExposureReference> exposureMeasurement_;
+	std::chrono::steady_clock::time_point exposureSampleAfter_;
 
 	// Preview-only orientation/colour toggles. hFlip_/vFlip_ are also
 	// recorded in captured DNGs' Orientation tag (see captureAndStage())

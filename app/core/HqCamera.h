@@ -48,6 +48,7 @@ struct CameraControlRanges {
 struct PreviewFrame {
 	int width = 0;
 	int height = 0;
+	int exposureUs = 0; // Actual per-frame exposure; zero if metadata is unavailable.
 	// True for the click-to-inspect view: an unprocessed 1:1 crop of the
 	// sensor's raw pixels (each 2x2 Bayer quad collapsed to one RGB pixel,
 	// so the image is at half the sensor's linear resolution - display it

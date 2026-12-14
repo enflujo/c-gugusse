@@ -3,10 +3,12 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
 #include <QStringList>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -51,10 +53,20 @@ HistogramWidget::HistogramWidget(QWidget *parent) : QWidget(parent) {
 	fullFrameStatus_->setMinimumWidth(fullFrameStatus_->fontMetrics().horizontalAdvance(
 		"Full frame clipped: Red, Green, Blue"));
 	fullFrameStatus_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	auto *exposureButton = new QToolButton(toolbar_);
+	exposureButton->setText("Recommend exposure");
+	exposureButton->setPopupMode(QToolButton::InstantPopup);
+	auto *exposureMenu = new QMenu(exposureButton);
+	exposureMenu->addAction("From film image", this,
+		[this] { emit exposureRecommendationRequested(false); });
+	exposureMenu->addAction("From clear negative base", this,
+		[this] { emit exposureRecommendationRequested(true); });
+	exposureButton->setMenu(exposureMenu);
 	controls->addWidget(selectButton_);
 	controls->addWidget(fullFrameButton_);
 	controls->addWidget(scopeLabel_);
 	controls->addStretch();
+	controls->addWidget(exposureButton);
 	controls->addWidget(fullFrameStatus_);
 	layout->addWidget(toolbar_);
 	layout->addStretch();
@@ -64,6 +76,8 @@ HistogramWidget::HistogramWidget(QWidget *parent) : QWidget(parent) {
 		   "The dashed line marks the sensor black level. "
 		   "Clipped percentages count samples at the sensor's white level in each channel.");
 	connect(selectButton_, &QPushButton::toggled, this, [this](bool selecting) {
+		if (!selecting)
+			selectionPrompt_.clear();
 		updateSummary();
 		emit selectionToggled(selecting);
 	});
@@ -86,15 +100,18 @@ void HistogramWidget::setData(hqcore::Histogram histogram) {
 	update();
 }
 
-void HistogramWidget::setSelecting(bool selecting) {
+void HistogramWidget::setSelecting(bool selecting, const QString &prompt) {
+	selectionPrompt_ = prompt;
 	selectButton_->setChecked(selecting);
+	updateSummary();
 }
 
 void HistogramWidget::updateSummary() {
 	const bool selecting = selectButton_->isChecked();
 	fullFrameButton_->setEnabled(area_.has_value() || selecting);
 	selectButton_->setText(selecting ? "Cancel selection" : "Select area");
-	scopeLabel_->setText(selecting ? "Drag a box over the film" :
+	scopeLabel_->setText(selecting ?
+		(selectionPrompt_.isEmpty() ? "Drag a box in the preview" : selectionPrompt_) :
 		(area_ ? "Measuring selection" : "Measuring full frame"));
 
 	QStringList clipped;
