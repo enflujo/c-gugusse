@@ -47,6 +47,15 @@ while keeping the user's settings.
 
 To build the package yourself, on the Pi: `./build-deb.sh` (result in `..`).
 
+## Update from the app
+
+The installed **Gugusse EnFlujo** app checks GitHub for stable updates on startup
+and while the window stays open. To check manually, use **Help → Check for
+Updates…**. When **Update to …** appears in the status bar, stop film transport
+and capture, then choose **Download and Install**. The system may request
+authorization. Choose **Restart Now** to start the installed version. Your
+settings are kept, and builds published as pre-releases are skipped.
+
 ## Publish a release
 
 1. Enable workflows if GitHub prompts you on the repository's [Actions tab](https://github.com/enflujo/c-gugusse/actions).

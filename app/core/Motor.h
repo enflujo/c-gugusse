@@ -100,6 +100,7 @@ public:
 	void enable();
 	void disable();
 	bool isEnabled() const { return enabled_; }
+	bool isJogging() const { return jogRunning_; }
 
 	// Starts a background jog thread ramping minSpeed->maxSpeed over the
 	// acceleration ramp in `direction`; call stopJog() to stop (e.g. on

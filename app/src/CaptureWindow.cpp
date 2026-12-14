@@ -46,6 +46,7 @@
 #include "FocusPeaking.h"
 #include "HistogramWidget.h"
 #include "OtherSettingsDialog.h"
+#include "ReleaseUpdater.h"
 
 using hqcore::CameraControls;
 using hqcore::CaptureFormat;
@@ -520,6 +521,22 @@ CaptureWindow::CaptureWindow(QWidget *parent) : QMainWindow(parent) {
 	}
 
 	statusLabel_->setText("Ready. Adjust the camera controls, then capture.");
+}
+
+void CaptureWindow::enableUpdates() {
+	const auto canUpdate = [this] {
+		return !sequenceRunning_ && !manualCaptureRunning_ && !startWhenReady_ &&
+		       std::none_of(motorRows_.begin(), motorRows_.end(), [](const auto &row) {
+			       return row.motor && row.motor->isJogging();
+		       });
+	};
+	updater_ = new ReleaseUpdater(*this, canUpdate);
+	connect(updater_, &ReleaseUpdater::restartRequested, this, [this, canUpdate] {
+		if (canUpdate())
+			restartAfterUpdate_ = close();
+		else
+			QMessageBox::information(this, "Update installed", "Stop capture and motor activity before restarting.");
+	});
 }
 
 CaptureWindow::~CaptureWindow() {
@@ -1167,6 +1184,10 @@ void CaptureWindow::turnOffAllHardware() {
 }
 
 void CaptureWindow::closeEvent(QCloseEvent *event) {
+	if (updater_ && updater_->busy()) {
+		event->ignore();
+		return;
+	}
 	// Same path for the Quit button, the window's close box, and Alt+F4 -
 	// all of them end up here. quitButton_ is disabled during a sequence,
 	// but Alt+F4/the close box aren't, so this is the one place that has

@@ -59,7 +59,7 @@ target_link_libraries(hqcore PUBLIC
 	CURL::libcurl
 )
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network DBus)
 qt_standard_project_setup()
 
 # The capture application: live preview + raw histogram, single-exposure /
@@ -72,8 +72,9 @@ add_executable(c-gugusse
 	src/HistogramWidget.cpp
 	src/ClickableLabel.cpp
 	src/OtherSettingsDialog.cpp
+	src/ReleaseUpdater.cpp
 )
-target_link_libraries(c-gugusse PRIVATE hqcore Qt6::Widgets)
+target_link_libraries(c-gugusse PRIVATE hqcore Qt6::Widgets Qt6::Network Qt6::DBus)
 target_compile_definitions(c-gugusse PRIVATE C_GUGUSSE_VERSION="${PROJECT_VERSION}")
 
 # --- Install (used by the Debian package; the source tree holds the data) ---

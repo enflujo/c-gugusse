@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QIcon>
 #include <QMessageBox>
+#include <QProcess>
 #include <QScreen>
 #include <QString>
 
@@ -24,10 +25,20 @@ int main(int argc, char *argv[]) {
 					     .arg(QString::fromStdString(seeded.error)));
 	}
 
-	CaptureWindow window;
-	window.setWindowTitle(QStringLiteral("%1 %2").arg(app.applicationDisplayName(), app.applicationVersion()));
-	window.resize(QSize(1200, 950).boundedTo(window.screen()->availableGeometry().size()));
-	window.show();
-
-	return app.exec();
+	const QString installedExecutable = QStringLiteral("/usr/bin/c-gugusse");
+	int result;
+	bool restart;
+	{
+		CaptureWindow window;
+		window.setWindowTitle(QStringLiteral("%1 %2").arg(app.applicationDisplayName(), app.applicationVersion()));
+		if (!localBuild && app.applicationFilePath() == installedExecutable)
+			window.enableUpdates();
+		window.resize(QSize(1200, 950).boundedTo(window.screen()->availableGeometry().size()));
+		window.show();
+		result = app.exec();
+		restart = window.restartAfterUpdate();
+	} // Release camera and GPIO before starting the new executable.
+	if (restart && !QProcess::startDetached(installedExecutable, {}))
+		QMessageBox::warning(nullptr, "Gugusse EnFlujo", "Open Gugusse EnFlujo from the application menu to finish updating.");
+	return result;
 }

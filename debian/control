@@ -20,8 +20,10 @@ Rules-Requires-Root: no
 Package: c-gugusse
 Architecture: arm64
 Depends:
+ ca-certificates,
  libcamera-ipa,
  libxcb-cursor0,
+ packagekit,
  qt6-svg-plugins,
  qt6-wayland,
  ${misc:Depends},

@@ -35,6 +35,7 @@ class QVBoxLayout;
 class HistogramWidget;
 class ClickableLabel;
 class FocusIndicator;
+class ReleaseUpdater;
 
 // Capture window for the Raspberry Pi HQ camera (a colour sensor - always
 // lit with the white LEDs): live preview, a histogram of the
@@ -54,6 +55,8 @@ class CaptureWindow : public QMainWindow {
 public:
 	explicit CaptureWindow(QWidget *parent = nullptr);
 	~CaptureWindow() override;
+	void enableUpdates();
+	bool restartAfterUpdate() const { return restartAfterUpdate_; }
 
 signals:
 	// Emitted from the camera thread's preview callback. The window lives
@@ -90,6 +93,8 @@ protected:
 	void closeEvent(QCloseEvent *event) override;
 
 private:
+	ReleaseUpdater *updater_ = nullptr;
+	bool restartAfterUpdate_ = false;
 	enum class ExposureReference { FilmImage, NegativeBase };
 
 private slots:
