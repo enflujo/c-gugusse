@@ -1,3 +1,9 @@
+c-gugusse (1:0.2.0) trixie; urgency=medium
+
+  * Actualizar Gugusse desde la interfaz gráfica
+
+ -- github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>  Mon, 14 Dec 2026 20:02:42 +0000
+
 c-gugusse (1:0.1.0) trixie; urgency=medium
 
   * Integrar la calibración de micropasos en los ajustes de motores
